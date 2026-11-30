@@ -1370,7 +1370,43 @@ export function createApp(uri, { paymentClient } = {}) {
     const filter = {};
     if (typeof req.query.eventType === "string" && req.query.eventType)
       filter.eventType = req.query.eventType;
-    res.json(await AuditLog.find(filter).sort({ occurredAt: -1 }).limit(200));
+    const rows = await AuditLog.find(filter).sort({ occurredAt: -1 }).limit(200).lean();
+    // Kayıt kimliklerini okunur adlara çevir: ürün/kategori adı, indirim kodu,
+    // kullanıcı, sipariş numarası. İşlemi yapanın adı da eklenir.
+    const idsOf = (types) => [
+      ...new Set(
+        rows.filter((r) => types.includes(r.eventType) && isId(r.targetId)).map((r) => r.targetId),
+      ),
+    ];
+    const [products, categories, coupons, users, actors] = await Promise.all([
+      Product.find(
+        { _id: { $in: idsOf(["product_create", "product_update", "stock_price_change", "stock_change"]) } },
+        "name",
+      ).lean(),
+      Category.find({ _id: { $in: idsOf(["category_create", "category_update"]) } }, "name").lean(),
+      Coupon.find({ _id: { $in: idsOf(["coupon_create", "coupon_update"]) } }, "code").lean(),
+      User.find({ _id: { $in: idsOf(["role_update"]) } }, "name email").lean(),
+      User.find({ _id: { $in: [...new Set(rows.map((r) => r.actorId).filter(Boolean))] } }, "name").lean(),
+    ]);
+    const names = new Map([
+      ...products.map((x) => [String(x._id), x.name]),
+      ...categories.map((x) => [String(x._id), x.name]),
+      ...coupons.map((x) => [String(x._id), x.code]),
+      ...users.map((x) => [String(x._id), `${x.name} (${x.email})`]),
+    ]);
+    const actorNames = new Map(actors.map((x) => [String(x._id), x.name]));
+    res.json(
+      rows.map((r) => ({
+        ...r,
+        actorName: r.actorId ? actorNames.get(String(r.actorId)) || null : null,
+        targetLabel:
+          r.eventType === "settings_update"
+            ? "Parametrik ayarlar"
+            : ["order_status", "payment_verification"].includes(r.eventType) && r.targetId
+              ? "Sipariş " + orderNo({ _id: r.targetId })
+              : names.get(r.targetId) || r.targetId || null,
+      })),
+    );
   });
 
   /* ─── Raporlar (FR-020/021/022/025, BR-013/014/016, VAL-011/012) ─── */

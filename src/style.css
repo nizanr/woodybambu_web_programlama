@@ -2096,3 +2096,24 @@ label.check input {
 }
 .studio-adjust label { margin: 0; }
 .studio-adjust input[type="range"] { margin: 2px 0 6px; }
+
+/* Parametrik ayarlar: okunur etiket + açıklama */
+.settings-form label.setting{display:flex;flex-direction:column;gap:4px;align-items:stretch}
+.settings-form label.setting.check{flex-direction:row;align-items:flex-start;gap:8px}
+.settings-form label.setting.check input{margin-top:3px}
+.setting-text{display:flex;flex-direction:column;gap:2px}
+.setting-label{font-weight:600}
+.setting-hint{color:var(--muted,#6b6b6b);font-size:12px;font-weight:400;line-height:1.35}
+
+/* Denetim kayıtları */
+.audit-filter{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.audit-filter label{display:flex;flex-direction:column;gap:4px;font-size:13px}
+.audit td{vertical-align:top}
+.audit .nowrap{white-space:nowrap}
+.audit-target{max-width:220px;word-break:break-word}
+.audit-diff{list-style:none;margin:0;padding:0;font-size:13px;line-height:1.45}
+.audit-diff li+li{margin-top:2px}
+.audit-diff .from{color:#9a3b30;text-decoration:line-through}
+.audit-diff .to{color:#2f6b3a;font-weight:600}
+.audit .badge.result-ok{background:#e3f1e5;color:#2f6b3a}
+.audit .badge.result-warn{background:#f8e4e1;color:#9a3b30}

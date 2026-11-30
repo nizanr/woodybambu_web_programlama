@@ -660,22 +660,27 @@ function Users({ data, user, send }) {
   );
 }
 
+/* Parametrik ayarlar: [grup, alan, etiket, tür, adım, açıklama]
+   SRS'teki teknik kimlik (ör. num_shipping_fee) yalnızca ipucu (title) olarak tutulur. */
 const FIELDS = [
-  ["commerce", "shippingFee", "num_shipping_fee — Kargo bedeli (TL)", "number", 0.01],
-  ["commerce", "freeShipThreshold", "num_free_ship_threshold — Ücretsiz kargo alt limiti (0 = kapalı)", "number", 0.01],
-  ["commerce", "couponEnabled", "chk_coupon_enabled — İndirim kodu alanı", "checkbox"],
-  ["commerce", "pageSize", "num_page_size — Katalog sayfa boyutu", "number", 1],
-  ["commerce", "inventoryGate", "chk_inventory_gate — Stok kontrolü (kapatılamaz)", "checkbox"],
-  ["commerce", "lowStockThreshold", "Kritik stok bildirim eşiği", "number", 1],
-  ["analytics", "abandonmentHours", "num_abandonment_hours — Sepet terk penceresi (saat)", "number", 1],
-  ["analytics", "eventRetentionDays", "num_event_retention_days — Ham olay saklama (gün)", "number", 1],
-  ["analytics", "optionalAnalytics", "chk_optional_analytics — İsteğe bağlı analitik", "checkbox"],
-  ["analytics", "reportTimezone", "cmb_report_timezone — Rapor saat dilimi", "select"],
-  ["preview", "enabled", "chk_preview_enabled — “Bahçede Gör”", "checkbox"],
-  ["preview", "maxPhotoMb", "num_max_photo_mb — Fotoğraf üst boyutu (MB)", "number", 1],
-  ["preview", "loadTargetSec", "num_preview_load_sec — Yükleme hedefi (sn)", "number", 1],
-  ["preview", "saveLayoutEnabled", "chk_save_layout_enabled — Yerleşimi kaydetme", "checkbox"],
+  ["commerce", "shippingFee", "Kargo bedeli (TL)", "number", 0.01, "Ödeme ekranında eklenen standart kargo ücreti.", "num_shipping_fee"],
+  ["commerce", "freeShipThreshold", "Ücretsiz kargo alt limiti (TL)", "number", 0.01, "Sepet bu tutarı geçince kargo ücretsiz olur. 0 yazarsanız kural kapanır.", "num_free_ship_threshold"],
+  ["commerce", "couponEnabled", "İndirim kodu alanı", "checkbox", null, "Açıkken müşteriler ödeme ekranında indirim kodu girebilir.", "chk_coupon_enabled"],
+  ["commerce", "pageSize", "Katalogda sayfa başına ürün", "number", 1, "Katalog sayfasında bir seferde listelenen ürün sayısı.", "num_page_size"],
+  ["commerce", "inventoryGate", "Stok kontrolü", "checkbox", null, "Güvenlik gereği her zaman açıktır; stokta olmayan ürün satılamaz.", "chk_inventory_gate"],
+  ["commerce", "lowStockThreshold", "Kritik stok eşiği (adet)", "number", 1, "Stok bu sayıya inince yöneticilere bildirim gider.", ""],
+  ["analytics", "abandonmentHours", "Sepet terk süresi (saat)", "number", 1, "Ödemeye başlayıp bu süre içinde satın almayan oturum terk edilmiş sayılır.", "num_abandonment_hours"],
+  ["analytics", "eventRetentionDays", "Ziyaretçi verisi saklama süresi (gün)", "number", 1, "Ham davranış kayıtları bu süreden sonra silinir.", "num_event_retention_days"],
+  ["analytics", "optionalAnalytics", "İsteğe bağlı analitik", "checkbox", null, "Ziyaretçi izin verirse ürün görüntüleme gibi davranışlar ölçülür.", "chk_optional_analytics"],
+  ["analytics", "reportTimezone", "Rapor saat dilimi", "select", null, "Raporlardaki tarih aralıkları bu saat dilimine göre hesaplanır.", "cmb_report_timezone"],
+  ["preview", "enabled", "“Bahçede Gör” 3D önizleme", "checkbox", null, "Kapatılırsa 3D önizleme düğmesi gizlenir; satın alma etkilenmez.", "chk_preview_enabled"],
+  ["preview", "maxPhotoMb", "Bahçe fotoğrafı üst sınırı (MB)", "number", 1, "Müşterinin yükleyebileceği en büyük fotoğraf boyutu.", "num_max_photo_mb"],
+  ["preview", "loadTargetSec", "3D yükleme hedef süresi (sn)", "number", 1, "Fotoğraf ve 3D modelin yüklenmesi için hedeflenen süre.", "num_preview_load_sec"],
+  ["preview", "saveLayoutEnabled", "Yerleşimi hesaba kaydetme", "checkbox", null, "Üyeler 3D yerleşimlerini hesaplarına kaydedebilir.", "chk_save_layout_enabled"],
 ];
+const GROUP_LABELS = { commerce: "Ürün ve sipariş", analytics: "Analitik", preview: "3D önizleme" };
+const TIMEZONES = { "Europe/Istanbul": "Türkiye saati (Europe/Istanbul)", UTC: "Evrensel saat (UTC)" };
+
 function Settings({ api, notify, refresh }) {
   const [s, setS] = useState(null),
     [coupons, setCoupons] = useState([]);
@@ -721,11 +726,9 @@ function Settings({ api, notify, refresh }) {
       >
         {["commerce", "analytics", "preview"].map((g) => (
           <fieldset key={g}>
-            <legend>
-              {{ commerce: "Ürün ve sipariş (param_commerce)", analytics: "Analitik (param_analytics)", preview: "3D önizleme (param_preview)" }[g]}
-            </legend>
-            {FIELDS.filter((f) => f[0] === g).map(([, k, label, type, step]) => (
-              <label key={k} className={type === "checkbox" ? "check" : ""}>
+            <legend>{GROUP_LABELS[g]}</legend>
+            {FIELDS.filter((f) => f[0] === g).map(([, k, label, type, step, hint, code]) => (
+              <label key={k} className={"setting" + (type === "checkbox" ? " check" : "")} title={code || undefined}>
                 {type === "checkbox" && (
                   <input
                     type="checkbox"
@@ -734,14 +737,20 @@ function Settings({ api, notify, refresh }) {
                     disabled={k === "inventoryGate"}
                   />
                 )}
-                {label}
+                <span className="setting-text">
+                  <span className="setting-label">{label}</span>
+                  {hint && <small className="setting-hint">{hint}</small>}
+                </span>
                 {type === "number" && (
                   <input type="number" name={`${g}.${k}`} min="0" step={step} defaultValue={s[g][k]} required />
                 )}
                 {type === "select" && (
                   <select name={`${g}.${k}`} defaultValue={s[g][k]}>
-                    <option value="Europe/Istanbul">Europe/Istanbul</option>
-                    <option value="UTC">UTC</option>
+                    {Object.entries(TIMEZONES).map(([v, t]) => (
+                      <option key={v} value={v}>
+                        {t}
+                      </option>
+                    ))}
                   </select>
                 )}
               </label>
@@ -753,8 +762,8 @@ function Settings({ api, notify, refresh }) {
       <h2>İndirim kodları</h2>
       {!s.commerce.couponEnabled && (
         <p className="warn">
-          chk_coupon_enabled kapalı: müşteriler ödeme ekranında indirim kodu
-          alanını görmez. Yeni bir kod eklediğinizde veya bir kodu aktif
+          “İndirim kodu alanı” kapalı: müşteriler ödeme ekranında indirim kodu
+          girecek yeri görmez. Yeni bir kod eklediğinizde veya bir kodu aktif
           yaptığınızda alan otomatik açılır.
         </p>
       )}
@@ -841,49 +850,189 @@ function Settings({ api, notify, refresh }) {
   );
 }
 
+/* ─── Denetim kayıtları: okunur olay adları, kayıt adları ve değişiklik listesi ─── */
+const EVENT_LABELS = {
+  settings_update: "Ayar değişikliği",
+  product_create: "Ürün eklendi",
+  product_update: "Ürün güncellendi",
+  stock_price_change: "Fiyat / stok değişti",
+  stock_change: "Satışla stok düştü",
+  category_create: "Kategori eklendi",
+  category_update: "Kategori güncellendi",
+  coupon_create: "İndirim kodu eklendi",
+  coupon_update: "İndirim kodu güncellendi",
+  order_status: "Sipariş durumu değişti",
+  payment_verification: "Ödeme doğrulama",
+  role_update: "Rol değişikliği",
+  unauthorized_access: "Yetkisiz erişim denemesi",
+};
+const RESULT_LABELS = {
+  ok: "Başarılı",
+  denied: "Engellendi",
+  rejected: "Reddedildi",
+  failed: "Başarısız",
+  stock_conflict: "Stok çakışması",
+};
+const KEY_LABELS = {
+  ...Object.fromEntries(FIELDS.map(([g, k, label]) => [`${g}.${k}`, label])),
+  name: "Ad",
+  price: "Fiyat",
+  stock: "Stok",
+  status: "Yayın durumu",
+  image: "Görsel",
+  description: "Açıklama",
+  color: "Model rengi",
+  colors: "Renk seçenekleri",
+  model3dUrl: "3D model",
+  widthCm: "En (cm)",
+  depthCm: "Derinlik (cm)",
+  heightCm: "Yükseklik (cm)",
+  role: "Rol",
+  isActive: "Durum",
+  code: "Kod",
+  type: "İndirim türü",
+  value: "İndirim değeri",
+  method: "İstek türü",
+};
+const MONEY_KEYS = ["price", "commerce.shippingFee", "commerce.freeShipThreshold"];
+const PAYMENT_STATUS = { pending: "Bekliyor", success: "Başarılı", failed: "Başarısız" };
+
+/* {commerce: {shippingFee: 300}} → {"commerce.shippingFee": 300} */
+const flatten = (v, pre = "", out = {}) => {
+  for (const [k, x] of Object.entries(v || {}))
+    if (x && typeof x === "object" && !Array.isArray(x)) flatten(x, pre + k + ".", out);
+    else out[pre + k] = x;
+  return out;
+};
+const fmtValue = (key, v, r) => {
+  if (v === undefined || v === null || v === "") return "—";
+  if (typeof v === "boolean")
+    return key === "isActive" ? (v ? "Aktif" : "Pasif") : v ? "Açık" : "Kapalı";
+  if (MONEY_KEYS.includes(key)) return money(v);
+  if (key === "role") return ROLE_LABELS[v] || v;
+  if (key === "type") return { percent: "Yüzde (%)", fixed: "Sabit tutar (TL)" }[v] || v;
+  if (key === "value" && r?.after?.type === "percent") return "%" + v;
+  if (key === "value") return money(v);
+  if (key === "status") return PRODUCT_STATUS[v] || v;
+  if (key === "analytics.reportTimezone") return TIMEZONES[v] || v;
+  if (key === "colors" && Array.isArray(v)) return v.map((c) => c.name || c.hex).join(", ") || "—";
+  if (key === "model3dUrl" && String(v).startsWith("builtin:"))
+    return MODEL_TYPES[v] || "Hazır model";
+  if (key === "image" || key === "model3dUrl") return String(v).split("/").pop();
+  if (Array.isArray(v) || typeof v === "object") return JSON.stringify(v);
+  const t = String(v);
+  return t.length > 60 ? t.slice(0, 57) + "…" : t;
+};
+/* Önce/sonra değerlerinden yalnızca değişen alanları çıkarır. */
+const changesOf = (r) => {
+  const scalar = (v) => v === undefined || v === null || typeof v !== "object";
+  if (scalar(r.before) && scalar(r.after)) {
+    if (r.before === undefined && r.after === undefined) return [];
+    const map = (v) =>
+      v === undefined || v === null
+        ? undefined
+        : STATUS_LABELS[v] || PAYMENT_STATUS[v] || String(v);
+    return [{ label: r.eventType === "payment_verification" ? "Ödeme" : "Durum", from: map(r.before), to: map(r.after) }];
+  }
+  const b = scalar(r.before) ? {} : flatten(r.before),
+    a = scalar(r.after) ? {} : flatten(r.after);
+  return [...new Set([...Object.keys(b), ...Object.keys(a)])]
+    .filter((k) => k !== "version" && JSON.stringify(b[k]) !== JSON.stringify(a[k]))
+    .map((k) => ({
+      label: KEY_LABELS[k] || KEY_LABELS[k.split(".").pop()] || k,
+      from: k in b ? fmtValue(k, b[k], r) : undefined,
+      to: k in a ? fmtValue(k, a[k], r) : undefined,
+    }));
+};
+const resultLabel = (v) =>
+  String(v).startsWith("order:") ? "Satış (sipariş ödemesi)" : RESULT_LABELS[v] || v;
+
 function Audit({ api, notify }) {
-  const [rows, setRows] = useState(null);
+  const [rows, setRows] = useState(null),
+    [type, setType] = useState("");
   useEffect(() => {
-    api("/api/admin/audit")
+    setRows(null);
+    api("/api/admin/audit" + (type ? "?eventType=" + encodeURIComponent(type) : ""))
       .then(setRows)
       .catch((e) => notify(e.message));
-  }, []);
-  if (!rows) return <p>Yükleniyor…</p>;
-  const show = (v) =>
-    v === undefined || v === null ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v);
+  }, [type]);
   return (
-    <div className="table-scroll">
-      <table className="audit">
-        <thead>
-          <tr>
-            <th>Zaman</th>
-            <th>Rol</th>
-            <th>Olay</th>
-            <th>Hedef</th>
-            <th>Önce</th>
-            <th>Sonra</th>
-            <th>Sonuç</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r._id}>
-              <td>{istanbulDate(r.occurredAt)}</td>
-              <td>{ROLE_LABELS[r.role] || r.role}</td>
-              <td>{r.eventType}</td>
-              <td>{r.targetId}</td>
-              <td>
-                <code>{show(r.before)}</code>
-              </td>
-              <td>
-                <code>{show(r.after)}</code>
-              </td>
-              <td>{r.result}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <>
+      <div className="audit-filter">
+        <label>
+          İşlem türü
+          <select value={type} onChange={(e) => setType(e.target.value)}>
+            <option value="">Tümü</option>
+            {Object.entries(EVENT_LABELS).map(([v, t]) => (
+              <option key={v} value={v}>
+                {t}
+              </option>
+            ))}
+          </select>
+        </label>
+        <small className="muted">Son 200 kayıt gösterilir.</small>
+      </div>
+      {!rows ? (
+        <p>Yükleniyor…</p>
+      ) : !rows.length ? (
+        <p className="muted">Bu türde kayıt yok.</p>
+      ) : (
+        <div className="table-scroll">
+          <table className="audit">
+            <thead>
+              <tr>
+                <th>Zaman</th>
+                <th>Kim</th>
+                <th>İşlem</th>
+                <th>Kayıt</th>
+                <th>Değişiklik</th>
+                <th>Sonuç</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => {
+                const changes = changesOf(r);
+                return (
+                  <tr key={r._id}>
+                    <td className="nowrap">{istanbulDate(r.occurredAt)}</td>
+                    <td>
+                      {r.actorName || (r.role === "system" ? "Sistem" : "—")}
+                      <small className="muted"> · {ROLE_LABELS[r.role] || (r.role === "system" ? "Otomatik" : r.role)}</small>
+                    </td>
+                    <td>{EVENT_LABELS[r.eventType] || r.eventType}</td>
+                    <td className="audit-target">{r.targetLabel || r.targetId || "—"}</td>
+                    <td>
+                      {changes.length ? (
+                        <ul className="audit-diff">
+                          {changes.map((c, i) => (
+                            <li key={i}>
+                              <b>{c.label}:</b>{" "}
+                              {c.from !== undefined && (
+                                <>
+                                  <span className="from">{c.from}</span> →{" "}
+                                </>
+                              )}
+                              <span className="to">{c.to ?? "—"}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td>
+                      <span className={"badge result-" + (r.result === "ok" || String(r.result).startsWith("order:") ? "ok" : "warn")}>
+                        {resultLabel(r.result)}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
   );
 }
 
