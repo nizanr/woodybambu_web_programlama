@@ -1230,16 +1230,28 @@ export function createApp(uri, { paymentClient } = {}) {
       return fail(res, 503, "Fotoğraftan 3D üretim ayarlı değil (FAL_KEY ve CLOUDINARY_URL)");
     const imageUrl = req.body?.imageUrl;
     if (!validImageRef(imageUrl)) return fail(res, 400, MSG.VAL013, { field: "imageUrl" });
-    const since = new Date(Date.now() - 86400000);
-    if ((await ModelJob.countDocuments({ createdAt: { $gte: since } })) >= MODEL_JOBS_PER_DAY)
-      return fail(res, 429, `Günlük 3D üretim sınırına (${MODEL_JOBS_PER_DAY}) ulaşıldı.`);
     const input = imageUrl.startsWith("https://") ? imageUrl : await localImage(imageUrl);
     if (!input) return fail(res, 400, "Fotoğraf okunamadı");
+    // Kota önce ayrılır: aynı anda gelen istekler sınırı aşamaz. Ayrılan kayıt
+    // kendinden önceki kayıtlarla sayılır; sınır aşıldıysa ya da gönderim
+    // başarısızsa kayıt silinir.
+    const since = new Date(Date.now() - 86400000);
+    const job = await ModelJob.create({ user: req.currentUser._id, imageUrl });
+    const rank = await ModelJob.countDocuments({
+      createdAt: { $gte: since },
+      $or: [{ createdAt: { $lt: job.createdAt } }, { createdAt: job.createdAt, _id: { $lte: job._id } }],
+    });
+    if (rank > MODEL_JOBS_PER_DAY) {
+      await job.deleteOne();
+      return fail(res, 429, `Günlük 3D üretim sınırına (${MODEL_JOBS_PER_DAY}) ulaşıldı.`);
+    }
     try {
-      const job = await ModelJob.create({ user: req.currentUser._id, imageUrl, ...(await submitJob(input)) });
+      Object.assign(job, await submitJob(input));
+      await job.save();
       await audit(req, "model3d_generate", job.id, undefined, { imageUrl });
       res.json({ _id: job.id, status: job.status });
     } catch (e) {
+      await job.deleteOne();
       fail(res, 502, e.message);
     }
   });
