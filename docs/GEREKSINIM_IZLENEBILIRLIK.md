@@ -35,6 +35,7 @@ Eski kayıtlar sunucu açılışında bir kez dönüştürülür: `user→custom
 | FR-014 | `GET /api/orders`, `GET /api/orders/:id` sahibine; yönetici tümünü | TC-08 |
 | FR-015 | `PATCH /api/admin/orders/:id` yalnızca BR-009 geçişleri; denetim kaydı | TC-13 |
 | FR-016 | Ürün/kategori CRUD, yayın durumu, denetim kaydı | TC-14, FR-016 testi |
+| FR-016 (ek) | Çoklu ürün fotoğrafı (`images`, ilki kapak), `POST /api/admin/uploads` (Cloudinary / yerel disk), fotoğraftan 3D `POST/GET /api/admin/model3d/jobs` | `tests/media.test.js`, `tests/media-unit.test.js` |
 | FR-017 | Ödeme başlatmada stok kontrolü; doğrulanmış ödemede koşullu atomik düşüm | TC-12 |
 | FR-018 | `auth` + `roles()` her korumalı uçta; yetkisiz erişim denetim kaydına | TC-15, FR-018 testi |
 | FR-019 | `product_view`, `add_to_cart`, `remove_from_cart`, `checkout_start`, `purchase` olayları | TC-16 |

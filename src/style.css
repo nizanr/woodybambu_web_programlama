@@ -2117,3 +2117,37 @@ label.check input {
 .audit-diff .to{color:#2f6b3a;font-weight:600}
 .audit .badge.result-ok{background:#e3f1e5;color:#2f6b3a}
 .audit .badge.result-warn{background:#f8e4e1;color:#9a3b30}
+/* Ürün galerisi (detay penceresi) */
+.gallery { margin-bottom: 25px; }
+.gallery-main { position: relative; }
+.gallery .detail-image { margin-bottom: 8px; }
+.gallery-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; border-radius: 50%; border: 0; background: rgba(255,255,255,.85); color: var(--green); font-size: 22px; line-height: 1; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+.gallery-nav.prev { left: 8px; }
+.gallery-nav.next { right: 8px; }
+.gallery-thumbs { display: flex; gap: 6px; overflow-x: auto; }
+.gallery-thumbs button { flex: 0 0 auto; padding: 0; border: 2px solid transparent; border-radius: 6px; background: none; cursor: pointer; }
+.gallery-thumbs button.active { border-color: var(--green); }
+.gallery-thumbs img { display: block; width: 56px; height: 42px; object-fit: cover; border-radius: 4px; }
+
+/* Yönetim paneli: ürün fotoğrafları ve 3D model */
+.media-editor { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; }
+.media-grid { display: flex; flex-wrap: wrap; gap: 10px; }
+.media-grid figure { position: relative; margin: 0; width: 132px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #fff; }
+.media-grid figure.cover { border-color: var(--green); }
+.media-grid figure img { display: block; width: 100%; height: 96px; object-fit: cover; }
+.media-grid figure .badge { position: absolute; top: 6px; left: 6px; margin: 0; background: var(--green); color: #fff; }
+.media-grid figcaption { display: flex; gap: 2px; justify-content: space-between; padding: 4px; }
+.media-grid figcaption button { padding: 2px 6px; font-size: 12px; white-space: nowrap; }
+.media-grid figure { width: 150px; }
+.media-grid.small button { padding: 0; border: 2px solid transparent; border-radius: 6px; background: none; cursor: pointer; }
+.media-grid.small button.picked { border-color: var(--green); }
+.media-grid.small img { display: block; width: 64px; height: 48px; object-fit: cover; border-radius: 4px; }
+.media-add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.media-add input[type="text"] { flex: 1 1 220px; }
+.file-button { position: relative; display: inline-flex; align-items: center; padding: 8px 14px; border: 1px dashed var(--green); border-radius: 999px; cursor: pointer; font-weight: 600; }
+.file-button input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.model-generate { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: #f4f5ef; }
+.model-generate > button { align-self: flex-start; }
+.model-preview { position: relative; width: 100%; max-width: 520px; min-height: 260px; border-radius: 8px; background: radial-gradient(circle at 50% 40%, #fff, #e8eadf); overflow: hidden; }
+.model-preview > small { position: absolute; inset: auto 0 12px; text-align: center; }
+.model-preview canvas { display: block; touch-action: none; }

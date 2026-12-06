@@ -8,6 +8,7 @@ import {
   MODEL_TYPES,
   istanbulDate,
 } from "./util.js";
+import { ImagesField, ModelField, useMediaConfig } from "./ProductMedia.jsx";
 
 const STAFF_TABS = [
   ["overview", "Özet"],
@@ -111,6 +112,7 @@ export default function Admin({ user, api, notify, refresh, editRequest, tabRequ
               editing={editing}
               setEditing={setEditing}
               send={send}
+              notify={notify}
             />
           )}
           {tab === "categories" && <Categories data={data} send={send} />}
@@ -129,7 +131,13 @@ export default function Admin({ user, api, notify, refresh, editRequest, tabRequ
   );
 }
 
-function Products({ data, editing, setEditing, send }) {
+function Products({ data, editing, setEditing, send, notify }) {
+  const media = useMediaConfig();
+  const gallery = (p) => (p?.images?.length ? p.images : p?.image ? [p.image] : []);
+  const [images, setImages] = useState(gallery(editing));
+  useEffect(() => setImages(gallery(editing)), [editing]);
+  const isFile = (v) => v.startsWith("https://") || v.startsWith("/uploads/");
+  const [modelUrl, setModelUrl] = useState("");
   // Renk seçenekleri: ad boş bırakılırsa ya da otomatik ise HEX'e en yakın
   // Pantone TCX adı kullanılır; yönetici adı elle değiştirebilir.
   const toRows = (list) =>
@@ -147,12 +155,11 @@ function Products({ data, editing, setEditing, send }) {
     colors.map((c) => c.hex.toLowerCase()).filter((h, i, a) => a.indexOf(h) !== i),
   );
   const modelValue = editing?.model3dUrl ?? "builtin:chair";
-  const [modelKind, setModelKind] = useState(
-    modelValue.startsWith("https://") ? "url" : modelValue,
-  );
+  const [modelKind, setModelKind] = useState(isFile(modelValue) ? "url" : modelValue);
   useEffect(() => {
     const v = editing?.model3dUrl ?? "builtin:chair";
-    setModelKind(v.startsWith("https://") ? "url" : v);
+    setModelKind(isFile(v) ? "url" : v);
+    setModelUrl(isFile(v) ? v : "");
   }, [editing]);
   return (
     <>
@@ -168,11 +175,14 @@ function Products({ data, editing, setEditing, send }) {
           // Boş ölçü: türe göre varsayılan kullanılır (FR-034).
           for (const k of ["widthCm", "depthCm", "heightCm"]) f[k] = f[k] === "" ? null : +f[k];
           if (dupHex.size) return; // uyarı formda gösteriliyor
+          if (!images.length) return notify("En az bir ürün fotoğrafı ekleyin.");
+          f.images = images;
+          f.image = images[0];
           f.colors = colors.map((c) => ({
             hex: c.hex,
             name: (c.auto ? pantoneOf(c.hex)?.name : c.name.trim()) || pantoneOf(c.hex)?.name || c.hex,
           }));
-          f.model3dUrl = modelKind === "url" ? f.modelUrl.trim() : modelKind;
+          f.model3dUrl = modelKind === "url" ? modelUrl.trim() : modelKind;
           delete f.modelUrl;
           const r = await send(
             "/api/admin/products" + (editing ? "/" + editing._id : ""),
@@ -234,10 +244,7 @@ function Products({ data, editing, setEditing, send }) {
             ))}
           </select>
         </label>
-        <label>
-          Görsel adresi (HTTPS veya /images/…)
-          <input name="image" type="text" required defaultValue={editing?.image} />
-        </label>
+        <ImagesField images={images} setImages={setImages} config={media} notify={notify} />
         <label>
           3D model
           <select value={modelKind} onChange={(e) => setModelKind(e.target.value)}>
@@ -246,21 +253,18 @@ function Products({ data, editing, setEditing, send }) {
                 {l}
               </option>
             ))}
-            <option value="url">Harici GLB/GLTF dosyası</option>
+            <option value="url">Ürünün kendi 3D modeli (GLB yükle / fotoğraftan üret)</option>
             <option value="">3D model yok (Bahçede Gör kapalı)</option>
           </select>
         </label>
         {modelKind === "url" && (
-          <label>
-            3D model HTTPS adresi (.glb / .gltf)
-            <input
-              name="modelUrl"
-              type="url"
-              required
-              pattern="https://.+\.(glb|gltf)(\?.*)?"
-              defaultValue={modelValue.startsWith("https://") ? modelValue : ""}
-            />
-          </label>
+          <ModelField
+            modelUrl={modelUrl}
+            setModelUrl={setModelUrl}
+            images={images}
+            config={media}
+            notify={notify}
+          />
         )}
         <label>
           Model rengi (renk seçeneği eklenmezse müşteriye tek seçenek olarak gösterilir)
@@ -855,6 +859,8 @@ const EVENT_LABELS = {
   settings_update: "Ayar değişikliği",
   product_create: "Ürün eklendi",
   product_update: "Ürün güncellendi",
+  file_upload: "Dosya yüklendi",
+  model3d_generate: "Fotoğraftan 3D üretildi",
   stock_price_change: "Fiyat / stok değişti",
   stock_change: "Satışla stok düştü",
   category_create: "Kategori eklendi",
@@ -880,6 +886,9 @@ const KEY_LABELS = {
   stock: "Stok",
   status: "Yayın durumu",
   image: "Görsel",
+  images: "Fotoğraflar",
+  url: "Dosya",
+  imageUrl: "Kaynak fotoğraf",
   description: "Açıklama",
   color: "Model rengi",
   colors: "Renk seçenekleri",
@@ -918,7 +927,8 @@ const fmtValue = (key, v, r) => {
   if (key === "colors" && Array.isArray(v)) return v.map((c) => c.name || c.hex).join(", ") || "—";
   if (key === "model3dUrl" && String(v).startsWith("builtin:"))
     return MODEL_TYPES[v] || "Hazır model";
-  if (key === "image" || key === "model3dUrl") return String(v).split("/").pop();
+  if (key === "images" && Array.isArray(v)) return `${v.length} fotoğraf`;
+  if (["image", "model3dUrl", "url", "imageUrl"].includes(key)) return String(v).split("/").pop();
   if (Array.isArray(v) || typeof v === "object") return JSON.stringify(v);
   const t = String(v);
   return t.length > 60 ? t.slice(0, 57) + "…" : t;
