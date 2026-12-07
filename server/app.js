@@ -4,6 +4,7 @@ import MongoStore from "connect-mongo";
 import bcrypt from "bcryptjs";
 import Iyzipay from "iyzipay";
 import crypto from "node:crypto";
+import fsp from "node:fs/promises";
 import { notifyDiscord, orderEmbed } from "./discord.js";
 import { isStaffAlias } from "./demo-staff.js";
 import mongoose from "mongoose";
@@ -18,6 +19,7 @@ import {
   Event,
   Design,
   DesignPhoto,
+  ModelJob,
   Setting,
   Coupon,
   AuditLog,
@@ -41,6 +43,8 @@ import {
   validProductSize,
   DEFAULT_SIZES,
 } from "./balcony.js";
+import { UPLOAD_PATH, uploadDir, storageMode, sniffFile, saveFile, readLocal } from "./storage.js";
+import { model3dEnabled, submitJob, jobStatus, fetchResult, MAX_GLB_BYTES } from "./model3d.js";
 
 const isId = (v) => typeof v === "string" && /^[a-f\d]{24}$/.test(v);
 const STAFF = ["manager", "admin"];
@@ -100,6 +104,15 @@ export function createApp(uri, { paymentClient } = {}) {
       "SESSION_SECRET must contain at least 32 characters in production",
     );
   app.locals.sessionStore = MongoStore.create({ mongoUrl: uri });
+  // Yerel dosya deposu (yalnızca CLOUDINARY_URL yokken, geliştirme/test).
+  app.use(
+    "/uploads",
+    express.static(uploadDir(), {
+      fallthrough: false,
+      setHeaders: (res) =>
+        res.set({ "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" }),
+    }),
+  );
   app.use(express.json({ limit: "100kb" }));
   app.use(
     session({
@@ -1077,7 +1090,28 @@ export function createApp(uri, { paymentClient } = {}) {
     }),
   );
   const MODEL_URL =
-    /^(|builtin:(chair|sofa|table|lounger)|https:\/\/[^\s"'<>]+\.(glb|gltf)(\?[^\s"'<>]*)?)$/;
+    /^(|builtin:(chair|sofa|table|lounger)|https:\/\/[^\s"'<>]+\.(glb|gltf)(\?[^\s"'<>]*)?|\/uploads\/[a-zA-Z0-9_-]+\.glb)$/;
+  // Ürün fotoğrafı: HTTPS adresi, hazır /images/… görseli ya da yüklenen /uploads/… dosyası.
+  const MAX_IMAGES = 8;
+  const validImageRef = (v) =>
+    typeof v === "string" &&
+    v.length <= 500 &&
+    (/^https:\/\/[^\s"'<>]+$/.test(v) ||
+      /^\/images\/[a-zA-Z0-9_-]+\.(png|jpg|webp)$/.test(v) ||
+      (UPLOAD_PATH.test(v) && !v.endsWith(".glb")));
+  // Kapak = images[0]. Eski istemci yalnızca image gönderirse kapak değişir,
+  // diğer fotoğraflar korunur. Galerisi olmayan eski ürünlerde images = [image].
+  const normalizeImages = (data, body, before = {}) => {
+    const old = Array.isArray(before.images) ? before.images : [];
+    if (Array.isArray(body.images)) {
+      if (body.images.length) data.image = body.images[0];
+    } else if (body.image !== undefined) {
+      data.images = [body.image, ...old.filter((x) => x !== before.image && x !== body.image)];
+    } else if (!old.length) {
+      data.images = typeof data.image === "string" ? [data.image] : [];
+    }
+    return data;
+  };
   const validColors = (c) =>
     c === undefined ||
     (Array.isArray(c) &&
@@ -1103,11 +1137,12 @@ export function createApp(uri, { paymentClient } = {}) {
       !p.name.trim() ||
       p.name.length > 120 ||
       !PRODUCT_STATUSES.includes(p.status) ||
-      typeof p.image !== "string" ||
-      !(
-        /^https:\/\/\S+$/.test(p.image) ||
-        /^\/images\/[a-zA-Z0-9_-]+\.(png|jpg|webp)$/.test(p.image)
-      ) ||
+      !validImageRef(p.image) ||
+      !Array.isArray(p.images) ||
+      p.images.length < 1 ||
+      p.images.length > MAX_IMAGES ||
+      !p.images.every(validImageRef) ||
+      new Set(p.images).size !== p.images.length ||
       typeof (p.model3dUrl ?? "") !== "string" ||
       !MODEL_URL.test(p.model3dUrl ?? "") ||
       (p.color !== undefined && p.color !== null && !/^#[0-9a-fA-F]{6}$/.test(p.color)) ||
@@ -1130,6 +1165,7 @@ export function createApp(uri, { paymentClient } = {}) {
     "stock",
     "status",
     "image",
+    "images",
     "description",
     "color",
     "colors",
@@ -1152,8 +1188,126 @@ export function createApp(uri, { paymentClient } = {}) {
       name: { $regex: "^" + name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$", $options: "i" },
       ...(exceptId ? { _id: { $ne: exceptId } } : {}),
     });
+  /* ─── Ürün dosyaları: fotoğraf ve GLB yükleme, fotoğraftan 3D ─── */
+  app.get("/api/admin/media/config", auth, roles(...STAFF), (req, res) =>
+    res.json({ storage: storageMode(), model3d: model3dEnabled() && Boolean(storageMode()), maxImages: MAX_IMAGES }),
+  );
+  const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+  app.post(
+    "/api/admin/uploads",
+    auth,
+    roles(...STAFF),
+    express.raw({ type: () => true, limit: MAX_GLB_BYTES + 1024 }),
+    async (req, res) => {
+      if (!storageMode()) return fail(res, 503, "Dosya deposu ayarlı değil (CLOUDINARY_URL)");
+      const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      const type = sniffFile(buf);
+      if (!type) return fail(res, 415, "Yalnızca JPEG, PNG, WebP fotoğraf ya da GLB model yüklenebilir.");
+      if (type !== "model/gltf-binary" && buf.length > MAX_IMAGE_BYTES)
+        return fail(res, 413, "Fotoğraf 5 MB sınırını aşıyor.");
+      try {
+        const url = await saveFile(buf, type);
+        await audit(req, "file_upload", undefined, undefined, { url, type, size: buf.length });
+        res.json({ url, type });
+      } catch (e) {
+        fail(res, 502, e.message);
+      }
+    },
+  );
+  const MODEL_JOBS_PER_DAY = 20; // maliyeti sınırlar (~0,30 $/üretim)
+  const localImage = async (url) => {
+    let buf = await readLocal(url);
+    if (!buf && /^\/images\/[a-zA-Z0-9_-]+\.(png|jpg|webp)$/.test(url))
+      for (const dir of ["dist", "public"]) {
+        buf = await fsp.readFile(dir + url).catch(() => null);
+        if (buf) break;
+      }
+    const type = buf && sniffFile(buf);
+    return type && type.startsWith("image/") ? `data:${type};base64,${buf.toString("base64")}` : null;
+  };
+  app.post("/api/admin/model3d/jobs", auth, roles(...STAFF), async (req, res) => {
+    if (!model3dEnabled() || !storageMode())
+      return fail(res, 503, "Fotoğraftan 3D üretim ayarlı değil (FAL_KEY ve CLOUDINARY_URL)");
+    const imageUrl = req.body?.imageUrl;
+    if (!validImageRef(imageUrl)) return fail(res, 400, MSG.VAL013, { field: "imageUrl" });
+    const input = imageUrl.startsWith("https://") ? imageUrl : await localImage(imageUrl);
+    if (!input) return fail(res, 400, "Fotoğraf okunamadı");
+    // Kota önce ayrılır: aynı anda gelen istekler sınırı aşamaz. Ayrılan kayıt
+    // kendinden önceki kayıtlarla sayılır; sınır aşıldıysa ya da gönderim
+    // başarısızsa kayıt silinir.
+    const since = new Date(Date.now() - 86400000);
+    const job = await ModelJob.create({ user: req.currentUser._id, imageUrl });
+    const rank = await ModelJob.countDocuments({
+      createdAt: { $gte: since },
+      $or: [{ createdAt: { $lt: job.createdAt } }, { createdAt: job.createdAt, _id: { $lte: job._id } }],
+    });
+    if (rank > MODEL_JOBS_PER_DAY) {
+      await job.deleteOne();
+      return fail(res, 429, `Günlük 3D üretim sınırına (${MODEL_JOBS_PER_DAY}) ulaşıldı.`);
+    }
+    try {
+      Object.assign(job, await submitJob(input));
+      await job.save();
+      await audit(req, "model3d_generate", job.id, undefined, { imageUrl });
+      res.json({ _id: job.id, status: job.status });
+    } catch (e) {
+      await job.deleteOne();
+      fail(res, 502, e.message);
+    }
+  });
+  const jobView = (j) => ({
+    _id: j.id,
+    status: j.status === "saving" ? "running" : j.status,
+    resultUrl: j.resultUrl || null,
+    previewUrl: j.previewUrl || null,
+    error: j.error || null,
+  });
+  app.get("/api/admin/model3d/jobs/:id", auth, roles(...STAFF), async (req, res) => {
+    if (!isId(req.params.id)) return res.sendStatus(404);
+    let job = await ModelJob.findById(req.params.id);
+    if (!job) return res.sendStatus(404);
+    if (["done", "failed"].includes(job.status) || !model3dEnabled()) return res.json(jobView(job));
+    // "saving" 3 dakikadan uzun sürdüyse (sunucu yeniden başladıysa) iş yeniden alınabilir.
+    const stale = new Date(Date.now() - 180000);
+    if (job.status === "saving" && job.updatedAt > stale) return res.json(jobView(job));
+    try {
+      const status = await jobStatus(job.statusUrl);
+      if (status !== "done") {
+        job.status = status;
+        if (status === "failed") job.error = "3D üretimi başarısız oldu. Başka bir fotoğrafla deneyin.";
+        await job.save();
+        return res.json(jobView(job));
+      }
+      // Aynı anda gelen iki yoklamadan yalnızca biri dosyayı kopyalar.
+      const claimed = await ModelJob.findOneAndUpdate(
+        { _id: job._id, $or: [{ status: { $in: ["queued", "running"] } }, { status: "saving", updatedAt: { $lte: stale } }] },
+        { $set: { status: "saving" } },
+        { new: true },
+      );
+      if (!claimed) return res.json(jobView(await ModelJob.findById(job._id)));
+      job = claimed;
+      try {
+        const { buf, preview } = await fetchResult(job.responseUrl);
+        if (sniffFile(buf) !== "model/gltf-binary") throw Error("3D servisi GLB döndürmedi");
+        job.resultUrl = await saveFile(buf, "model/gltf-binary");
+        job.previewUrl = preview;
+        job.status = "done";
+      } catch (e) {
+        job.status = "failed";
+        job.error = e.message;
+      }
+      await job.save();
+      res.json(jobView(job));
+    } catch (e) {
+      // Geçici ağ hatası: iş bozulmaz, istemci tekrar yoklar.
+      res.json({ ...jobView(job), warning: e.message });
+    }
+  });
   app.post("/api/admin/products", auth, roles(...STAFF), async (req, res) => {
-    const data = { status: "published", model3dUrl: "", ...pickProduct(req.body) };
+    const data = normalizeImages(
+      { status: "published", model3dUrl: "", ...pickProduct(req.body) },
+      req.body,
+    );
     const err = productError(data);
     if (err) return fail(res, 400, err);
     normalizeColors(data);
@@ -1175,7 +1329,7 @@ export function createApp(uri, { paymentClient } = {}) {
     const p = await Product.findById(req.params.id);
     if (!p) return res.sendStatus(404);
     const before = pickProduct(p.toObject());
-    const data = { ...before, ...pickProduct(req.body) };
+    const data = normalizeImages({ ...before, ...pickProduct(req.body) }, req.body, before);
     const err = productError(data);
     if (err) return fail(res, 400, err);
     normalizeColors(data);
@@ -1684,6 +1838,11 @@ export async function migrate() {
       { $set: { model3dUrl: model } },
     );
   await products.updateMany({ model3dUrl: { $exists: false } }, { $set: { model3dUrl: "builtin:chair" } });
+  // Çoklu fotoğraf: galerisi olmayan ürünlerde kapak tek fotoğraftır.
+  await products.updateMany(
+    { image: { $type: "string" }, $or: [{ images: { $exists: false } }, { images: { $size: 0 } }] },
+    [{ $set: { images: ["$image"] } }],
+  );
   // FR-034: ölçüsü olmayan temsili modelli ürünlere türün varsayılan ölçüsü.
   for (const [kind, s] of Object.entries(DEFAULT_SIZES))
     await products.updateMany(

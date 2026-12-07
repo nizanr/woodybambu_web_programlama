@@ -1120,11 +1120,7 @@ function App() {
             )}
             {modal === "detail" && selected && (
               <>
-                <img
-                  className="detail-image"
-                  src={selected.image}
-                  alt={selected.name}
-                />
+                <Gallery key={selected._id} p={selected} />
                 <span className="eyebrow">{selected.category}</span>
                 <h2>{selected.name}</h2>
                 <p>{selected.description}</p>
@@ -1136,7 +1132,11 @@ function App() {
                     : selected.stock > 0
                       ? `${selected.stock} adet stokta`
                       : "Tükendi"}
-                  {previewOn && selected.model3dUrl && " · Temsili 3D model ile önizleme"}
+                  {previewOn &&
+                    selected.model3dUrl &&
+                    (selected.model3dUrl.startsWith("builtin:")
+                      ? " · Temsili 3D model ile önizleme"
+                      : " · Ürünün kendi 3D modeliyle önizleme")}
                 </p>
                 <button
                   className="primary"
@@ -1454,6 +1454,45 @@ function AddressForm({ onSave, notify }) {
 
 /* Renk seçenekleri: seçilen renk sepete ve 3D önizlemeye yansır.
    Adlar sunucudan gelir (Pantone TCX karşılığı ya da yöneticinin verdiği ad). */
+/* Ürün detayı: kapak fotoğrafı ve diğer fotoğrafların küçük resimleri. */
+function Gallery({ p }) {
+  const photos = p.images?.length ? p.images : [p.image];
+  const [i, setI] = useState(0);
+  const go = (d) => setI((i + d + photos.length) % photos.length);
+  return (
+    <div className="gallery">
+      <div className="gallery-main">
+        <img className="detail-image" src={photos[i]} alt={`${p.name} – ${i + 1}. fotoğraf`} />
+        {photos.length > 1 && (
+          <>
+            <button className="gallery-nav prev" onClick={() => go(-1)} aria-label="Önceki fotoğraf">
+              ‹
+            </button>
+            <button className="gallery-nav next" onClick={() => go(1)} aria-label="Sonraki fotoğraf">
+              ›
+            </button>
+          </>
+        )}
+      </div>
+      {photos.length > 1 && (
+        <div className="gallery-thumbs">
+          {photos.map((src, j) => (
+            <button
+              key={src}
+              className={j === i ? "active" : ""}
+              onClick={() => setI(j)}
+              aria-label={`${j + 1}. fotoğraf`}
+              aria-current={j === i}
+            >
+              <img src={src} alt="" loading="lazy" />
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Swatches({ p, picked, setPicked, large }) {
   const list = p.colorOptions?.length
     ? p.colorOptions

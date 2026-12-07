@@ -47,6 +47,16 @@ Başlangıçta anahtar eklemeyin; uygulama açıkça etiketlenmiş demo ödeme k
 
 Başarılı ve reddedilen test ödemelerini sağlayıcının resmi test kartlarıyla kontrol edin. Gerçek kart kullanmayın. HTTPS dönüş adresi, tutar doğrulaması, stok ve oturumun korunmasını ayrıca doğrulayın. Sandbox anahtarları olmadan bu testlerin geçtiği iddia edilmez.
 
+## 4b. Ürün fotoğrafları ve 3D modeller (Cloudinary, fal.ai)
+
+Ürün fotoğrafları ve GLB dosyaları MongoDB'ye yazılmaz; Atlas'ın ücretsiz 512 MB kotası korunur. Render diski kalıcı olmadığı için üretimde dosyalar Cloudinary'de saklanır.
+
+1. [cloudinary.com](https://cloudinary.com) üzerinde ücretsiz hesap açın. Panelde (Settings → API Keys) "API environment variable" değerini kopyalayın: `cloudinary://<api_key>:<api_secret>@<cloud_name>`.
+2. Render → Environment bölümüne `CLOUDINARY_URL` olarak ekleyin. Bu değer olmadan panelde dosya yükleme kapalıdır, yalnızca adres eklenebilir.
+3. İsteğe bağlı, fotoğraftan 3D üretim: [fal.ai](https://fal.ai) hesabı açıp bakiye yükleyin, API anahtarını `FAL_KEY` olarak ekleyin. Her üretim yaklaşık 0,30 $ tutar (Tripo v2.5, dokulu); günde en fazla 20 üretim yapılabilir.
+
+Fotoğraflar tarayıcıda uzun kenarı 1600 px olacak şekilde küçültülüp yüklenir (5 MB sınırı). GLB dosyaları en fazla 10 MB olabilir (Cloudinary ücretsiz plan sınırı).
+
 ## 5. Yayın sonrası kontrol
 
 - Ana sayfa, yerel görseller, kategori ve arama açılıyor mu?

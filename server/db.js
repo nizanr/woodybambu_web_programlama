@@ -247,6 +247,27 @@ export const DesignPhoto = mongoose.model(
   ),
 );
 
+/* Fotoğraftan 3D üretim işi (fal.ai kuyruğu). Küçük bir kayıt: dosya değil,
+   yalnızca iş adresleri ve sonuç adresi tutulur. 7 gün sonra silinir. */
+export const ModelJob = mongoose.model(
+  "ModelJob",
+  new mongoose.Schema(
+    {
+      user: ObjectId,
+      imageUrl: String,
+      requestId: String,
+      statusUrl: String,
+      responseUrl: String,
+      status: { type: String, enum: ["queued", "running", "saving", "done", "failed"], default: "queued" },
+      resultUrl: String,
+      previewUrl: String,
+      error: String,
+      createdAt: { type: Date, default: Date.now, expires: 7 * 86400 },
+    },
+    { timestamps: { createdAt: false, updatedAt: true } },
+  ),
+);
+
 /* SRS 5 — parametrik ayarlar (tek belge) */
 export const Setting = mongoose.model(
   "Setting",
