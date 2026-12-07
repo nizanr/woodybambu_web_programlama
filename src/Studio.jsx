@@ -41,6 +41,9 @@ const readable = (url) =>
 const UNIT = 2;
 
 const FLOOR = -0.85;
+/* Varsayılan bahçe fotoğrafı: Josh Lemmon, Unsplash (Unsplash Lisansı, ücretsiz kullanım).
+   https://unsplash.com/photos/backyard-with-wooden-fence-and-house-GFAm_bzlU48 */
+const DEFAULT_BG = "/images/studio-garden.jpg";
 const rad = (d) => (d * Math.PI) / 180;
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
 let seq = 0;
@@ -125,6 +128,9 @@ export default function Studio({
       scale: initialPieces?.length > 1 ? 0.8 : 1,
     })),
     [photo, setPhoto] = useState(null),
+    // Kullanıcı fotoğraf yüklemediğinde gösterilen gerçek bahçe fotoğrafı.
+    // Yüklenemezse kodla çizilen 3D veranda yedek olarak kullanılır.
+    [defaultBgOk, setDefaultBgOk] = useState(true),
     [name, setName] = useState("Bahçem"),
     [saved, setSaved] = useState([]),
     [savePhoto, setSavePhoto] = useState(false),
@@ -185,7 +191,7 @@ export default function Studio({
     scene.add(light);
     const holder = new THREE.Group();
     scene.add(holder);
-    // Fotoğraf yokken gösterilen boş veranda + bahçe (3D, mobilyalarla aynı zeminde).
+    // Yedek 3D veranda: varsayılan bahçe fotoğrafı yüklenemezse gösterilir.
     const env = buildEnvironment();
     scene.add(env.group);
     envRef.current = { ...env, scene };
@@ -315,7 +321,7 @@ export default function Studio({
     holder.position.set(group.x, group.y, 0);
     const env = envRef.current;
     if (env) {
-      const show = !photo;
+      const show = !photo && !defaultBgOk;
       env.group.visible = show;
       env.scene.background = show ? env.background : null;
       env.scene.fog = show ? env.fog : null;
@@ -345,6 +351,13 @@ export default function Studio({
     },
     [photo],
   );
+
+  useEffect(() => {
+    const img = new Image();
+    img.onerror = () => setDefaultBgOk(false);
+    img.src = DEFAULT_BG;
+  }, []);
+  const bgUrl = photo?.url || (defaultBgOk ? DEFAULT_BG : null);
 
   const usePhotoFile = async (file) => {
     if (!["image/jpeg", "image/png"].includes(file.type)) return notify(VAL.VAL016);
@@ -560,9 +573,9 @@ export default function Studio({
     const ctx = out.getContext("2d");
     const bg = new Image();
     try {
-      // Fotoğraf yoksa 3D veranda zaten çizimde; arka plan gerekmez.
-      if (!photo?.url) throw Error("no photo");
-      bg.src = photo.url;
+      // Arka plan fotoğrafı yoksa 3D veranda zaten çizimde; arka plan gerekmez.
+      if (!bgUrl) throw Error("no photo");
+      bg.src = bgUrl;
       await bg.decode();
       // CSS'teki background-size: cover ile aynı kırpma.
       const s = Math.max(out.width / bg.naturalWidth, out.height / bg.naturalHeight);
@@ -735,7 +748,7 @@ export default function Studio({
             className="scene"
             tabIndex={0}
             aria-label="Önizleme alanı. Ok tuşlarıyla seçili mobilyayı, T ile ürünler arasında geçiş yapabilirsiniz."
-            style={photo?.url ? { backgroundImage: `url(${photo.url})` } : { background: "#dfe9ec" }}
+            style={bgUrl ? { backgroundImage: `url(${bgUrl})` } : { background: "#dfe9ec" }}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerEnd}
