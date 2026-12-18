@@ -971,6 +971,7 @@ function App() {
             notify={notify}
             settings={settings}
             onAddToCart={add}
+            cartItems={cart.items}
             onLoginRequest={() => {
               notify(VAL.VAL019);
               setAfterLogin("studio");

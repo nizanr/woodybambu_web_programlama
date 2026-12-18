@@ -5,8 +5,11 @@
 
 export const BALCONY_MIN_CM = 50;
 export const BALCONY_MAX_CM = 2000;
-// En az bir kenarda insanın rahat geçebileceği yürüme payı.
+// Kapı/duvar tarafı boyunca, balkonun tüm eninde insanın rahat
+// geçebileceği yürüme payı. Bu şerit hiçbir öneride 60 cm'nin altına inmez.
 export const WALKWAY_CM = 60;
+// Mobilyanın iki yanında oturup kalkmak ve temizlik için en az bu kadar boşluk.
+export const SIDE_CLEARANCE_CM = 10;
 
 /* Ölçüsü girilmemiş ürünler için türe göre varsayılan ölçüler (en × derinlik × yükseklik). */
 export const DEFAULT_SIZES = {
@@ -75,19 +78,19 @@ export const validProductSize = (v) =>
   v === undefined || v === null || (Number.isInteger(v) && v >= 10 && v <= 1000);
 
 /* Bir kaplama alanını (fw × fd) balkona yerleştirir. Mobilya korkuluk tarafına
-   dayanır; yürüme payı ya duvar tarafında (derinlikten) ya da yanda (enden)
-   kalır. Gerekirse 90° döndürülür. Sığmazsa null. */
-export function place(fw, fd, W, D, walkway = WALKWAY_CM) {
+   dayanır, ortalanır; kapı/duvar tarafında balkonun tüm eni boyunca en az
+   WALKWAY_CM geçiş şeridi, iki yanda en az SIDE_CLEARANCE_CM boşluk kalır.
+   Önce düz, sığmazsa 90° döndürülmüş hâli denenir. Sığmazsa null.
+   (Kullanıcı testi: 300×120 balkonda masanın önünde 30 cm kalıyordu; yanda
+   geçiş bırakan yerleşim kaldırıldı.) */
+export function place(fw, fd, W, D, walkway = WALKWAY_CM, side = SIDE_CLEARANCE_CM) {
   const tries = [
     { w: fw, d: fd, rotated: false },
     { w: fd, d: fw, rotated: true },
   ];
-  for (const t of tries) {
-    if (t.w <= W && t.d + walkway <= D)
+  for (const t of tries)
+    if (t.w + 2 * side <= W && t.d + walkway <= D)
       return { ...t, x: (W - t.w) / 2, y: D - t.d, walkway: "wall" };
-    if (t.w + walkway <= W && t.d <= D)
-      return { ...t, x: W - t.w, y: D - t.d, walkway: "side" };
-  }
   return null;
 }
 
@@ -230,6 +233,7 @@ export function recommend(products, width, depth) {
   return {
     balcony: { width, depth },
     walkwayCm: WALKWAY_CM,
+    sideClearanceCm: SIDE_CLEARANCE_CM,
     items,
     // Aynı türden takımın yalnızca alanı en iyi kullanan hâli gösterilir.
     sets: sets.filter((s, i) => sets.findIndex((x) => x.title === s.title) === i).slice(0, 6),
