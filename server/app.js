@@ -7,6 +7,7 @@ import crypto from "node:crypto";
 import fsp from "node:fs/promises";
 import { notifyDiscord, orderEmbed } from "./discord.js";
 import { isStaffAlias } from "./demo-staff.js";
+import { checkoutRequest } from "./iyzico.js";
 import mongoose from "mongoose";
 import { colorOptions, withPantone } from "../src/pantone.js";
 import {
@@ -93,7 +94,11 @@ export function createApp(uri, { paymentClient } = {}) {
           ? reject(e)
           : r.status === "success"
             ? resolve(r)
-            : reject(Error(r.errorMessage || "Ödeme sağlayıcısı hatası")),
+            : reject(
+                Object.assign(Error(r.errorMessage || "Ödeme sağlayıcısı hatası"), {
+                  code: r.errorCode,
+                }),
+              ),
       ),
     );
   if (
@@ -690,55 +695,27 @@ export function createApp(uri, { paymentClient } = {}) {
       const u = req.currentUser;
       let r;
       try {
-        r = await gateway("initialize", {
-          locale: "tr",
-          conversationId: o.id,
-          price: String(summary.subtotal),
-          paidPrice: String(summary.total),
-          currency: "TRY",
-          basketId: o.id,
-          paymentGroup: "PRODUCT",
-          callbackUrl: appUrl + "/api/payment/callback",
-          buyer: {
-            id: u.id,
-            name: u.name.split(" ")[0],
-            surname: u.name.split(" ").slice(1).join(" ") || "Test",
-            gsmNumber: "+905350000000",
-            email: u.email,
-            identityNumber: "74300864791",
-            registrationAddress: o.address,
+        r = await gateway(
+          "initialize",
+          checkoutRequest({
+            order: o,
+            lines,
+            user: u,
             ip: req.ip,
-            city: "Istanbul",
-            country: "Turkey",
-          },
-          shippingAddress: {
-            contactName: u.name,
-            city: "Istanbul",
-            country: "Turkey",
-            address: o.address,
-          },
-          billingAddress: {
-            contactName: u.name,
-            city: "Istanbul",
-            country: "Turkey",
-            address: o.address,
-          },
-          basketItems: lines.map((i) => ({
-            id: i.id,
-            name: i.name,
-            category1: "Bahçe Mobilyası",
-            itemType: "PHYSICAL",
-            price: String(Math.round(i.price * i.quantity * 100) / 100),
-          })),
-        });
-      } catch {
+            callbackUrl: appUrl + "/api/payment/callback",
+          }),
+        );
+      } catch (e) {
+        console.error("iyzico initialize hatası:", e.code || "-", e.message);
         await Order.updateOne({ _id: o.id }, { $set: { status: "cancelled" } });
         await Payment.updateOne({ orderId: o._id }, { $set: { status: "failed" } });
-        // FR-026: sağlayıcı kesintisinde anlaşılır durum gösterilir.
+        // FR-026: sağlayıcı kesintisinde anlaşılır durum gösterilir. Yalnızca
+        // sandbox kullanıldığı için iyzico'nun gerekçesi de gösterilir.
         return fail(
           res,
           503,
-          "Ödeme servisi başlatılamadı; ödeme alınmadı. Yeniden deneyin.",
+          "Ödeme servisi başlatılamadı; ödeme alınmadı. Yeniden deneyin." +
+            (e.message ? ` (iyzico: ${e.message})` : ""),
         );
       }
       o.paymentToken = r.token;

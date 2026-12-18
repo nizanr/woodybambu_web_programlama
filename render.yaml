@@ -17,3 +17,7 @@ services:
         sync: false
       - key: FAL_KEY
         sync: false
+      - key: IYZICO_API_KEY
+        sync: false
+      - key: IYZICO_SECRET_KEY
+        sync: false
