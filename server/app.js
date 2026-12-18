@@ -278,10 +278,12 @@ export function createApp(uri, { paymentClient } = {}) {
     u.resetTokenHash = sha(token);
     u.resetTokenExpires = new Date(Date.now() + 3600000);
     await u.save();
-    const base = appUrl || `${req.protocol}://${req.get("host")}`;
+    // Bağlantı yalnızca yapılandırılmış adresle kurulur: istekteki Host
+    // başlığına güvenilmez (sahte alan adına belirteç gönderilmesin).
+    const base = appUrl || (process.env.NODE_ENV !== "production" ? `${req.protocol}://${req.get("host")}` : "");
     const link = `${base}/?reset=${token}`;
     await audit(req, "password_reset_request", u.id);
-    if (process.env.RESEND_API_KEY) {
+    if (process.env.RESEND_API_KEY && base) {
       try {
         const r = await fetch("https://api.resend.com/emails", {
           method: "POST",
@@ -1447,11 +1449,11 @@ export function createApp(uri, { paymentClient } = {}) {
       { status: "published", model3dUrl: "", ...pickProduct(req.body) },
       req.body,
     );
-    const err = productError({ ...data, category: req.body.category });
-    if (err) return fail(res, 400, err);
-    normalizeColors(data);
     const c = await resolveCategory(req.body);
+    const err = productError({ ...data, category: c?.name });
+    if (err) return fail(res, 400, err);
     if (!c) return fail(res, 400, MSG.VAL013, { field: "categoryId" });
+    normalizeColors(data);
     if (await duplicateName(data.name))
       return fail(res, 400, MSG.VAL013, { field: "name" });
     const p = await Product.create({

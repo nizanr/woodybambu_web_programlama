@@ -878,6 +878,12 @@ test("unrealistic product sizes are rejected with a clear message", async () => 
     .send({ name: "Dev sandalye", categoryId: chairs.id, price: 5, stock: 1, image: "/images/product-chair.png", model3dUrl: "builtin:chair", widthCm: 300, depthCm: 60, heightCm: 85 })
     .expect(400);
   assert.match(r.body.error, /gerçekçi değil/);
+  // Özel model adresli üründe tür kategoriden çıkarılır.
+  const custom = await manager
+    .post("/api/admin/products")
+    .send({ name: "Dev özel sandalye", categoryId: chairs.id, price: 5, stock: 1, image: "/images/product-chair.png", model3dUrl: "", widthCm: 300, depthCm: 60, heightCm: 85 })
+    .expect(400);
+  assert.match(custom.body.error, /gerçekçi değil/);
   const ok = await manager
     .post("/api/admin/products")
     .send({ name: "Normal sandalye", categoryId: chairs.id, price: 5, stock: 1, image: "/images/product-chair.png", model3dUrl: "builtin:chair", widthCm: 55, depthCm: 58, heightCm: 88, material: "Bambu" })

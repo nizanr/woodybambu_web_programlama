@@ -1381,7 +1381,7 @@ function App() {
                       <dd>{cart.summary?.shipping ? money(cart.summary.shipping) : "Ücretsiz"}</dd>
                       {cart.summary?.shipping > 0 && settings?.commerce.freeShipThreshold > 0 && (
                         <dd className="ship-hint">
-                          {money(settings.commerce.freeShipThreshold - (cart.summary.subtotal - (cart.summary.discount || 0)))} daha
+                          {money(settings.commerce.freeShipThreshold - cart.summary.subtotal)} daha
                           ekleyin, kargo ücretsiz olsun.
                         </dd>
                       )}
