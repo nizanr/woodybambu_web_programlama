@@ -7,7 +7,7 @@ import crypto from "node:crypto";
 import fsp from "node:fs/promises";
 import { notifyDiscord, orderEmbed } from "./discord.js";
 import { isStaffAlias } from "./demo-staff.js";
-import { checkoutRequest } from "./iyzico.js";
+import { checkoutRequest, iyzicoClient } from "./iyzico.js";
 import mongoose from "mongoose";
 import { colorOptions, withPantone } from "../src/pantone.js";
 import {
@@ -81,11 +81,13 @@ export function createApp(uri, { paymentClient } = {}) {
   const iyzico =
     paymentClient ||
     (process.env.IYZICO_API_KEY && process.env.IYZICO_SECRET_KEY
-      ? new Iyzipay({
-          apiKey: process.env.IYZICO_API_KEY,
-          secretKey: process.env.IYZICO_SECRET_KEY,
-          uri: "https://sandbox-api.iyzipay.com",
-        })
+      ? iyzicoClient(
+          new Iyzipay({
+            apiKey: process.env.IYZICO_API_KEY,
+            secretKey: process.env.IYZICO_SECRET_KEY,
+            uri: "https://sandbox-api.iyzipay.com",
+          }),
+        )
       : null);
   const gateway = (method, body) =>
     new Promise((resolve, reject) =>

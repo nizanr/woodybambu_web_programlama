@@ -58,3 +58,15 @@ export function checkoutRequest({ order, lines, user, ip, callbackUrl }) {
     basketItems,
   };
 }
+
+/* iyzipay SDK'sında başlatma `checkoutFormInitialize.create`, sorgulama
+ * `checkoutForm.retrieve` ile yapılır. Uygulama ve testler tek bir
+ * `checkoutForm.{initialize,retrieve}` arayüzü kullanır; bu sarmalayıcı onu sağlar. */
+export function iyzicoClient(sdk) {
+  return {
+    checkoutForm: {
+      initialize: (body, cb) => sdk.checkoutFormInitialize.create(body, cb),
+      retrieve: (body, cb) => sdk.checkoutForm.retrieve(body, cb),
+    },
+  };
+}
