@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkoutRequest, buyerIp } from "../server/iyzico.js";
+import { checkoutRequest, buyerIp, iyzicoClient } from "../server/iyzico.js";
 
 const order = { id: "o1", total: 3890, address: "Bağdat Cad. No 5 Kadıköy" };
 const lines = [
@@ -31,4 +31,19 @@ test("iyzico: username-only demo accounts and odd names get valid buyer fields",
 test("iyzico: loopback or missing IP falls back to a sandbox IP", () => {
   assert.equal(buyerIp(undefined), "85.34.78.112");
   assert.equal(buyerIp("::1"), "85.34.78.112");
+});
+
+test("iyzico: real SDK methods are wired (checkoutFormInitialize.create / checkoutForm.retrieve)", async () => {
+  const { default: Iyzipay } = await import("iyzipay");
+  const sdk = new Iyzipay({ apiKey: "k", secretKey: "s", uri: "https://sandbox-api.iyzipay.com" });
+  assert.equal(typeof sdk.checkoutFormInitialize.create, "function");
+  assert.equal(typeof sdk.checkoutForm.retrieve, "function");
+  const calls = [];
+  const c = iyzicoClient({
+    checkoutFormInitialize: { create: (b, cb) => (calls.push("create"), cb(null, { status: "success" })) },
+    checkoutForm: { retrieve: (b, cb) => (calls.push("retrieve"), cb(null, { status: "success" })) },
+  });
+  c.checkoutForm.initialize({}, () => {});
+  c.checkoutForm.retrieve({}, () => {});
+  assert.deepEqual(calls, ["create", "retrieve"]);
 });
