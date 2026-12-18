@@ -869,3 +869,24 @@ test("account: name, e-mail and password can be changed with current password", 
   await a.post("/api/me/password").send({ currentPassword: PASS, newPassword: "BaskaSifre1" }).expect(200);
   await request(app).post("/api/auth/login").send({ email: "yeni@test.dev", password: "BaskaSifre1" }).expect(200);
 });
+
+/* ─── Katalog: gerçekçi ölçü, "çok sevilen" rozeti, malzeme ─── */
+test("unrealistic product sizes are rejected with a clear message", async () => {
+  const chairs = await Category.findOne({ name: "Sandalyeler" });
+  const r = await manager
+    .post("/api/admin/products")
+    .send({ name: "Dev sandalye", categoryId: chairs.id, price: 5, stock: 1, image: "/images/product-chair.png", model3dUrl: "builtin:chair", widthCm: 300, depthCm: 60, heightCm: 85 })
+    .expect(400);
+  assert.match(r.body.error, /gerçekçi değil/);
+  const ok = await manager
+    .post("/api/admin/products")
+    .send({ name: "Normal sandalye", categoryId: chairs.id, price: 5, stock: 1, image: "/images/product-chair.png", model3dUrl: "builtin:chair", widthCm: 55, depthCm: 58, heightCm: 88, material: "Bambu" })
+    .expect(200);
+  assert.equal(ok.body.material, "Bambu");
+});
+test("'çok sevilen' badge goes to the best-selling product only", async () => {
+  const list = (await guest.get("/api/products")).body;
+  const popular = list.filter((x) => x.popular);
+  assert.ok(popular.length <= 1);
+  if (popular.length) assert.equal(popular[0]._id, p.id);
+});

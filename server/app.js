@@ -43,6 +43,9 @@ import {
   validBalcony,
   validProductSize,
   DEFAULT_SIZES,
+  SIZE_RANGES,
+  kindOf,
+  unrealisticSize,
 } from "./balcony.js";
 import { UPLOAD_PATH, uploadDir, storageMode, sniffFile, saveFile, readLocal } from "./storage.js";
 import { model3dEnabled, submitJob, jobStatus, fetchResult, MAX_GLB_BYTES } from "./model3d.js";
@@ -483,7 +486,18 @@ export function createApp(uri, { paymentClient } = {}) {
         $regex: req.query.q.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
         $options: "i",
       };
-    res.json(await Product.find(filter).sort({ createdAt: 1 }));
+    const list = (await Product.find(filter).sort({ createdAt: 1 })).map((p) => p.toJSON());
+    // "Çok sevilen" rozeti ürüne bağlıdır: en çok satılan ürün (ödenmiş
+    // siparişlerdeki adet). Satış yoksa rozet gösterilmez (madde 4).
+    const top = await Order.aggregate([
+      { $match: { status: { $in: ["paid", "demo_paid", "preparing", "shipped", "delivered"] } } },
+      { $unwind: "$items" },
+      { $group: { _id: "$items.id", qty: { $sum: "$items.quantity" } } },
+      { $sort: { qty: -1 } },
+      { $limit: 1 },
+    ]);
+    const popular = top[0]?.qty > 0 ? String(top[0]._id) : null;
+    res.json(list.map((p) => (String(p._id) === popular ? { ...p, popular: true } : p)));
   });
   app.get("/api/products/:id", async (req, res) => {
     if (!isId(req.params.id)) return res.sendStatus(404);
@@ -1242,6 +1256,7 @@ export function createApp(uri, { paymentClient } = {}) {
         (x) =>
           x &&
           (x.name === undefined || (typeof x.name === "string" && x.name.length <= 30)) &&
+          (x.image === undefined || x.image === "" || validImageRef(x.image)) &&
           typeof x.hex === "string" &&
           /^#[0-9a-fA-F]{6}$/.test(x.hex),
       ) &&
@@ -1269,11 +1284,12 @@ export function createApp(uri, { paymentClient } = {}) {
       !MODEL_URL.test(p.model3dUrl ?? "") ||
       (p.color !== undefined && p.color !== null && !/^#[0-9a-fA-F]{6}$/.test(p.color)) ||
       (p.description !== undefined && p.description !== null && (typeof p.description !== "string" || p.description.length > 1000)) ||
+      (p.material !== undefined && p.material !== null && (typeof p.material !== "string" || p.material.length > 200)) ||
       ![p.widthCm, p.depthCm, p.heightCm].every(validProductSize) ||
       !validColors(p.colors)
     )
       return MSG.VAL013;
-    return null;
+    return unrealisticSize(p);
   };
   const resolveCategory = async (body) => {
     if (isId(body.categoryId)) return Category.findById(body.categoryId);
@@ -1289,6 +1305,7 @@ export function createApp(uri, { paymentClient } = {}) {
     "image",
     "images",
     "description",
+    "material",
     "color",
     "colors",
     "model3dUrl",
@@ -1430,7 +1447,7 @@ export function createApp(uri, { paymentClient } = {}) {
       { status: "published", model3dUrl: "", ...pickProduct(req.body) },
       req.body,
     );
-    const err = productError(data);
+    const err = productError({ ...data, category: req.body.category });
     if (err) return fail(res, 400, err);
     normalizeColors(data);
     const c = await resolveCategory(req.body);
@@ -1452,7 +1469,7 @@ export function createApp(uri, { paymentClient } = {}) {
     if (!p) return res.sendStatus(404);
     const before = pickProduct(p.toObject());
     const data = normalizeImages({ ...before, ...pickProduct(req.body) }, req.body, before);
-    const err = productError(data);
+    const err = productError({ ...data, category: p.category });
     if (err) return fail(res, 400, err);
     normalizeColors(data);
     let c = null;
@@ -1898,16 +1915,25 @@ export function createApp(uri, { paymentClient } = {}) {
     const data = `data: ${JSON.stringify({ count: visitors.size })}\n\n`;
     for (const res of visitors) res.write(data);
   };
+  // Render vb. vekil sunucular boşta kalan bağlantıyı keser ve yanıtı
+  // tamponlayabilir: tampon kapatılır, 20 sn'de bir yorum satırı (kalp atışı)
+  // gönderilir, istemci kopunca 5 sn sonra yeniden bağlanır (madde 15).
   app.get("/api/visitors/stream", (req, res) => {
     res.writeHead(200, {
       "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
+      "Cache-Control": "no-cache, no-transform",
       Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
     });
-    res.write(`data: ${JSON.stringify({ count: visitors.size + 1 })}\n\n`);
+    res.flushHeaders?.();
+    res.write(`retry: 5000\n`);
     visitors.add(res);
+    res.write(`data: ${JSON.stringify({ count: visitors.size })}\n\n`);
     broadcast();
+    const beat = setInterval(() => res.write(`: canlı\n\n`), 20000);
+    beat.unref?.();
     req.on("close", () => {
+      clearInterval(beat);
       visitors.delete(res);
       broadcast();
     });
@@ -1965,6 +1991,32 @@ export async function migrate() {
     { image: { $type: "string" }, $or: [{ images: { $exists: false } }, { images: { $size: 0 } }] },
     [{ $set: { images: ["$image"] } }],
   );
+  // Kullanıcı testi (madde 6): tek kanepe "4 kişilik takım" olarak anlatılıyordu.
+  await products.updateMany(
+    { name: "Luna Bahçe Oturma Grubu", description: { $regex: "4 kişilik takım" } },
+    {
+      $set: {
+        name: "Luna Üç Kişilik Bahçe Kanepesi",
+        description: LUNA_DESCRIPTION,
+      },
+    },
+  );
+  // Kullanıcı testi (madde 7): türüne göre gerçekçi olmayan ölçüler türün
+  // varsayılanına çekilir; yönetici panelden düzeltebilir.
+  for (const doc of await products.find({}).toArray()) {
+    const msg = unrealisticSize(doc);
+    const k = kindOf(doc);
+    if (!msg || !k) continue;
+    const r = SIZE_RANGES[k],
+      d = DEFAULT_SIZES[k];
+    const fix = {};
+    for (const [field, key] of [["widthCm", "w"], ["depthCm", "d"], ["heightCm", "h"]]) {
+      const v = doc[field];
+      if (Number.isFinite(v) && (v < r[key][0] || v > r[key][1])) fix[field] = d[key];
+    }
+    await products.updateOne({ _id: doc._id }, { $set: fix });
+    console.log(`Ölçü düzeltildi: ${doc.name}`, fix);
+  }
   // FR-034: ölçüsü olmayan temsili modelli ürünlere türün varsayılan ölçüsü.
   for (const [kind, s] of Object.entries(DEFAULT_SIZES))
     await products.updateMany(
@@ -1972,6 +2024,8 @@ export async function migrate() {
       { $set: { widthCm: s.w, depthCm: s.d, heightCm: s.h } },
     );
 }
+const LUNA_DESCRIPTION =
+  "Bambu iskeletli, üç kişilik bahçe kanepesi. Yumuşak oturma ve sırt minderleri, iki dekoratif kırlentle gelir; açık havada uzun sohbetler için.";
 export async function seed() {
   for (const name of Object.keys(CATEGORY_MODELS))
     if (!(await Category.exists({ name }))) await Category.create({ name }).catch(() => {});
@@ -1979,14 +2033,13 @@ export async function seed() {
   const cat = async (name) => (await Category.findOne({ name }))._id;
   await Product.insertMany([
     {
-      name: "Luna Bahçe Oturma Grubu",
+      name: "Luna Üç Kişilik Bahçe Kanepesi",
       category: "Oturma Grupları",
       categoryId: await cat("Oturma Grupları"),
       price: 24990,
       stock: 12,
       image: "/images/product-sofa.png",
-      description:
-        "Doğal ahşabın sıcaklığı, yumuşak minderlerin konforuyla buluşuyor. 4 kişilik takım, açık havada uzun sohbetler için.",
+      description: LUNA_DESCRIPTION,
       color: "#b79b77",
       model3dUrl: "builtin:sofa",
       widthCm: 200,

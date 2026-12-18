@@ -74,11 +74,14 @@ const productSchema = new mongoose.Schema(
     image: String,
     images: [String],
     description: String,
+    // Malzeme bilgisi (ürün detayında). Boşsa türe göre varsayılan metin gösterilir.
+    material: String,
     color: String,
     // Renk seçenekleri: müşteri seçer; 3D önizleme ve sipariş satırına yansır.
     // pantone: HEX'e en yakın Pantone TCX kodu (ör. "16-1324 TCX"), sunucu doldurur.
     colors: [
-      new mongoose.Schema({ name: String, hex: String, pantone: String }, { _id: false }),
+      // image: bu renge ait ürün fotoğrafı (galeriden biri, isteğe bağlı).
+      new mongoose.Schema({ name: String, hex: String, pantone: String, image: String }, { _id: false }),
     ],
     // "" → 3D model yok; "builtin:<chair|sofa|table|lounger>" → temsili
     // Three.js modeli; https://…/*.glb|gltf → harici model dosyası.

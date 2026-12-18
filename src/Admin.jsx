@@ -145,6 +145,7 @@ function Products({ data, editing, setEditing, send, notify }) {
     (list || []).map((c) => ({
       hex: c.hex,
       name: c.name || "",
+      image: c.image || "",
       auto: !c.name || c.name === pantoneOf(c.hex)?.name || c.name === turkishColorName(c.hex),
     }));
   const [colors, setColors] = useState(toRows(editing?.colors));
@@ -181,6 +182,7 @@ function Products({ data, editing, setEditing, send, notify }) {
           f.image = images[0];
           f.colors = colors.map((c) => ({
             hex: c.hex,
+            ...(c.image && images.includes(c.image) ? { image: c.image } : {}),
             name: (c.auto ? turkishColorName(c.hex) : c.name.trim()) || turkishColorName(c.hex) || c.hex,
           }));
           f.model3dUrl = modelKind === "url" ? modelUrl.trim() : modelKind;
@@ -303,6 +305,21 @@ function Products({ data, editing, setEditing, send, notify }) {
                   onChange={(e) => setRow(i, { name: e.target.value, auto: !e.target.value.trim() })}
                 />
                 <PantoneTag hex={c.hex} />
+                {images.length > 1 && (
+                  <select
+                    value={images.includes(c.image) ? c.image : ""}
+                    aria-label={`${i + 1}. rengin fotoğrafı`}
+                    title="Müşteri bu rengi seçince gösterilecek fotoğraf"
+                    onChange={(e) => setRow(i, { image: e.target.value })}
+                  >
+                    <option value="">Fotoğraf: otomatik</option>
+                    {images.map((src, j) => (
+                      <option key={src} value={src}>
+                        {j + 1}. fotoğraf
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <button type="button" onClick={() => setColors(colors.filter((_, j) => j !== i))} aria-label={`${i + 1}. rengi sil`}>
                   ×
                 </button>
@@ -330,7 +347,7 @@ function Products({ data, editing, setEditing, send, notify }) {
           ["heightCm", "Yükseklik (cm)"],
         ].map(([n, l]) => (
           <label key={n}>
-            {l} · balkon önerisi
+            {l} · ürün detayı ve balkon önerisi
             <input
               name={n}
               type="number"
@@ -345,6 +362,10 @@ function Products({ data, editing, setEditing, send, notify }) {
         <label>
           Açıklama
           <input name="description" maxLength="1000" defaultValue={editing?.description} />
+        </label>
+        <label>
+          Malzeme (ürün detayında gösterilir; boşsa türe göre)
+          <input name="material" maxLength="200" defaultValue={editing?.material} placeholder="ör. Bambu iskelet, dış mekân kumaşı minder" />
         </label>
         <button className="primary">Kaydet</button>
         {editing && (

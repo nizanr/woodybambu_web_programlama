@@ -98,9 +98,9 @@ function useVisitorCount() {
           if (Number.isInteger(data.count)) setCount(data.count);
         } catch {}
       };
+      // Bağlantı koparsa EventSource kendisi yeniden bağlanır; sayı donmaz
+      // (madde 15). Bu arada son sayı sunucudan bir kez okunur.
       es.onerror = () => {
-        es.close();
-        // fallback: poll once
         fetch('/api/visitors/count').then(r => r.json()).then(d => {
           if (Number.isInteger(d.count)) setCount(d.count);
         }).catch(() => {});
@@ -420,6 +420,13 @@ function App() {
       .then(([p, c, s, cats, cons]) => {
         setProducts(p);
         setProductsReady(true);
+        const linked = new URLSearchParams(location.search).get("urun");
+        const lp = linked && p.find((x) => x._id === linked);
+        if (lp) {
+          setSelected(lp);
+          setModal("detail");
+        }
+        if (linked) history.replaceState({}, "", "/");
         setPayment(c);
         setSettings(s);
         setCategories(cats);
@@ -465,10 +472,11 @@ function App() {
       setModal("login");
     }
   };
+  const q = fold(search.trim());
   let shown = products.filter(
     (p) =>
       (category === "Tümü" || category === p.category) &&
-      p.name.toLocaleLowerCase("tr").includes(search.toLocaleLowerCase("tr")),
+      (!q || fold([p.name, p.category, p.description].join(" ")).includes(q)),
   );
   if (sort === "low") shown.sort((a, b) => a.price - b.price);
   if (sort === "high") shown.sort((a, b) => b.price - a.price);
@@ -501,7 +509,7 @@ function App() {
   return (
     <>
       <div className="announcement" hidden={panelView}>
-        Doğanın içinde, evinizin konforunda.{" "}
+        <em className="ann-lead">Doğanın içinde, evinizin konforunda.</em>{" "}
         <span>
           {shippingText(settings) || "Güvenli ödeme · Kolay teslimat"}
         </span>
@@ -665,24 +673,19 @@ function App() {
               </div>
               <div className="hero-bottom">
                 <span>DOĞADAN İLHAM ALAN TASARIMLAR</span>
-                <span>
-                  01 <i /> 04
-                </span>
+                {visitorCount > 0 && (
+                  <span className="visitor-counter" role="status" aria-live="polite">
+                    <span className="pulse-dot" />
+                    <span className="count">{visitorCount}</span>
+                    <span>kişi şu an geziyor</span>
+                  </span>
+                )}
               </div>
             </div>
             <div className="hero-label">
               <span>YENİ KOLEKSİYON</span>
               <strong>Dışarıda hayat var.</strong>
             </div>
-            {visitorCount > 0 && (
-              <div className="hero-visitor">
-                <div className="visitor-counter">
-                  <span className="pulse-dot" />
-                  <span className="count">{visitorCount}</span>
-                  <span>kişi şu an geziyor</span>
-                </div>
-              </div>
-            )}
           </section>
           <section className="benefits">
             <div className="reveal">
@@ -773,11 +776,9 @@ function App() {
                       }}
                       aria-label={p.name + " detayları"}
                     >
-                      <img src={p.image} alt={p.name} loading="lazy" />
+                      <ColorImage p={p} hex={picked[p._id]} alt={p.name} loading="lazy" />
                     </button>
-                    <span className="product-tag">
-                      {i === 0 ? "ÇOK SEVİLEN" : "DOĞAL DOKULAR"}
-                    </span>
+                    {p.popular && <span className="product-tag">ÇOK SEVİLEN</span>}
                     {["manager", "admin"].includes(user?.role) && (
                       <button
                         className="try-btn staff-edit"
@@ -826,8 +827,18 @@ function App() {
                 </article>
               ))}
             </div>
-            {!shown.length && (
-              <p className="empty">Aramanıza uygun ürün bulunamadı.</p>
+            {!productsReady && !loadError && (
+              <p className="empty" role="status">Ürünler yükleniyor…</p>
+            )}
+            {productsReady && !shown.length && (
+              <p className="empty">
+                Aramanıza uygun ürün bulunamadı.{" "}
+                {(search || category !== "Tümü") && (
+                  <button className="text-btn" onClick={() => { setSearch(""); setCategory("Tümü"); }}>
+                    Filtreleri temizle
+                  </button>
+                )}
+              </p>
             )}
             {shown.length > visible && (
               <button
@@ -1222,17 +1233,21 @@ function App() {
             )}
             {modal === "detail" && selected && (
               <>
-                <Gallery key={selected._id} p={selected} />
+                <Gallery key={selected._id} p={selected} hex={picked[selected._id]} />
                 <span className="eyebrow">{selected.category}</span>
                 <h2>{selected.name}</h2>
                 <p>{selected.description}</p>
                 <h3>{money(selected.price)}</h3>
                 <Swatches p={selected} picked={picked} setPicked={setPicked} large />
+                <ProductSpecs p={selected} />
+                <p className="muted ship-line">{shippingText(settings)}</p>
                 <p>
                   {selected.isActive === false
                     ? VAL.VAL004
                     : selected.stock > 0
-                      ? `${selected.stock} adet stokta`
+                      ? selected.stock <= 9
+                        ? `Stokta son ${selected.stock} adet`
+                        : "Stokta"
                       : "Tükendi"}
                   {previewOn &&
                     selected.model3dUrl &&
@@ -1255,6 +1270,7 @@ function App() {
                     ◈ Bahçede Gör
                   </button>
                 )}
+                <CopyLink id={selected._id} notify={notify} />
               </>
             )}
             {modal === "cart" && (
@@ -1810,12 +1826,112 @@ function ProfileForm({ user, setUser, notify }) {
   );
 }
 
-/* Renk seçenekleri: seçilen renk sepete ve 3D önizlemeye yansır.
-   Adlar sunucudan gelir (Pantone TCX karşılığı ya da yöneticinin verdiği ad). */
-/* Ürün detayı: kapak fotoğrafı ve diğer fotoğrafların küçük resimleri. */
-function Gallery({ p }) {
-  const photos = p.images?.length ? p.images : [p.image];
+/* Türkçe harf esnek arama: "sezlong" → "Şezlong", "SANDALYE" → "sandalye". */
+const fold = (v) =>
+  String(v || "")
+    .toLocaleLowerCase("tr")
+    .replace(/[ıi̇]/g, "i")
+    .replace(/ş/g, "s")
+    .replace(/ğ/g, "g")
+    .replace(/ü/g, "u")
+    .replace(/ö/g, "o")
+    .replace(/ç/g, "c")
+    .replace(/â/g, "a")
+    .replace(/î/g, "i")
+    .replace(/û/g, "u");
+
+/* Seçilen renge ait görsel (madde 3): yöneticinin o renge bağladığı
+   fotoğraf; yoksa temsili 3D modelli ürünlerde modelin o renkteki görüntüsü;
+   ikisi de yoksa ürünün kapak fotoğrafı. */
+const builtinKind = (p) => p?.model3dUrl?.match(/^builtin:(chair|sofa|table|lounger)$/)?.[1];
+function useColorImage(p, hex) {
+  const opts = p?.colorOptions || [];
+  const opt = hex ? opts.find((c) => c.hex === hex) : null;
+  const isDefault = !opt || opt.hex === opts[0]?.hex;
+  const kind = builtinKind(p);
+  const ownPhoto = p?.image || p?.images?.[0];
+  const seedRender = typeof p?.image === "string" && p.image.startsWith("/images/product-");
+  const [render, setRender] = useState(null);
+  const want = !opt?.image && !isDefault && kind && seedRender ? opt.hex : null;
+  useEffect(() => {
+    let live = true;
+    setRender(null);
+    if (!want) return;
+    import("./snapshot.js")
+      .then((m) => live && setRender(m.snapshot(kind, want, 640)))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [want, kind]);
+  if (opt?.image) return opt.image;
+  if (want && render) return render;
+  return ownPhoto || PLACEHOLDER_IMG;
+}
+function ColorImage({ p, hex, ...rest }) {
+  const src = useColorImage(p, hex);
+  return <img src={src} {...rest} />;
+}
+
+/* Ürün detayı: ölçü ve malzeme bilgisi (madde 10). */
+const KIND_MATERIAL = {
+  chair: "Bambu iskelet, dış mekâna dayanıklı kumaş minder",
+  sofa: "Bambu iskelet, çıkarılabilir kılıflı dış mekân minderleri",
+  table: "Bambu iskelet, çıtalı masif ahşap tabla",
+  lounger: "Bambu iskelet, ayarlanabilir sırt, dış mekân minderi",
+};
+function ProductSpecs({ p }) {
+  const kind = builtinKind(p);
+  const material = p.material?.trim() || KIND_MATERIAL[kind] || "Bambu ve doğal ahşap";
+  const dims = [p.widthCm, p.depthCm, p.heightCm].every((v) => Number.isFinite(v) && v > 0)
+    ? `${p.widthCm} × ${p.depthCm} × ${p.heightCm} cm`
+    : [p.widthCm, p.depthCm].every((v) => Number.isFinite(v) && v > 0)
+      ? `${p.widthCm} × ${p.depthCm} cm`
+      : null;
+  return (
+    <dl className="specs">
+      {dims && (
+        <>
+          <dt>Ölçüler (en × derinlik × yükseklik)</dt>
+          <dd>{dims}</dd>
+        </>
+      )}
+      <dt>Malzeme</dt>
+      <dd>{material}</dd>
+    </dl>
+  );
+}
+
+/* Ürün bağlantısını kopyalar: /?urun=<id> açılınca ürün detayı gelir. */
+function CopyLink({ id, notify }) {
+  const url = `${location.origin}/?urun=${id}`;
+  return (
+    <a
+      className="text-btn product-link"
+      href={url}
+      onClick={async (e) => {
+        e.preventDefault();
+        try {
+          await navigator.clipboard.writeText(url);
+          notify("Ürün bağlantısı kopyalandı");
+        } catch {
+          window.prompt("Ürün bağlantısı", url);
+        }
+      }}
+    >
+      🔗 Ürün bağlantısını kopyala
+    </a>
+  );
+}
+
+/* Ürün detayı: kapak fotoğrafı ve diğer fotoğrafların küçük resimleri.
+   İlk görsel seçilen renge göre değişir. */
+function Gallery({ p, hex }) {
+  const colorSrc = useColorImage(p, hex);
+  const base = p.images?.length ? p.images : [p.image];
+  const photos = [colorSrc, ...base.filter((x) => x !== colorSrc && x !== p.image && x !== base[0])];
   const [i, setI] = useState(0);
+  useEffect(() => setI(0), [colorSrc]);
   const go = (d) => setI((i + d + photos.length) % photos.length);
   return (
     <div className="gallery">
@@ -1836,7 +1952,7 @@ function Gallery({ p }) {
         <div className="gallery-thumbs">
           {photos.map((src, j) => (
             <button
-              key={src}
+              key={j + src.slice(-40)}
               className={j === i ? "active" : ""}
               onClick={() => setI(j)}
               aria-label={`${j + 1}. fotoğraf`}
@@ -1860,7 +1976,7 @@ function Swatches({ p, picked, setPicked, large }) {
   if (!list.length) return null;
   const current = (picked[p._id] || list[0].hex).toLowerCase();
   const sel = list.find((c) => c.hex === current) || list[0];
-  const label = (c) => c.name + (c.pantone && c.pantone !== c.name ? ` · Pantone ${c.pantone}` : "");
+  const label = (c) => c.name;
   return (
     <span className={"swatches" + (large ? " large" : "")} role="group" aria-label="Renk seçenekleri">
       {list.map((c) => (
@@ -1881,7 +1997,6 @@ function Swatches({ p, picked, setPicked, large }) {
       ))}
       <em className="swatch-name">
         {sel.name}
-        {large && sel.pantone && sel.pantone !== sel.name && <small> · Pantone {sel.pantone}</small>}
         {list.length > 1 && !large && <small> · {list.length} renk</small>}
       </em>
     </span>

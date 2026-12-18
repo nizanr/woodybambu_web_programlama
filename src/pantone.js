@@ -38,7 +38,12 @@ export function displayColorName(c) {
 export function withPantone(c) {
   const hex = String(c.hex).toLowerCase();
   const pt = pantoneOf(hex);
-  return { name: displayColorName(c), hex, pantone: pt?.code || "" };
+  return {
+    name: displayColorName(c),
+    hex,
+    pantone: pt?.code || "",
+    ...(typeof c.image === "string" && c.image ? { image: c.image } : {}),
+  };
 }
 
 /** Müşteriye gösterilecek renk seçenekleri. Seçenek tanımlı değilse

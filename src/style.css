@@ -2182,3 +2182,24 @@ label.check a { color: inherit; text-decoration: underline; }
 .info-body ol { padding-left: 20px; }
 .info-links { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 32px 0 20px; font-size: 13px; }
 .info-links a { color: var(--green); }
+
+/* ─── Katalog düzeltmeleri ─── */
+.ann-lead { font-style: normal; }
+.product-image { background: #f0ede6; }
+.hero-bottom .visitor-counter { animation: none; letter-spacing: 0; }
+.specs { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 13px; margin: 14px 0; }
+.specs dt { color: #71806c; }
+.specs dd { margin: 0; }
+.ship-line { font-size: 12px; margin: 4px 0 12px; }
+.product-link { display: inline-block; margin-top: 12px; font-size: 12px; }
+.swatches:not(.large) .swatch-name { max-width: none; white-space: normal; overflow: visible; }
+.empty .text-btn { margin-left: 6px; }
+@media (max-width: 760px) {
+  .navbar .search-icon { display: inline-flex; }
+  .announcement span { display: inline; }
+  .announcement { height: auto; min-height: 30px; padding: 6px 4%; text-align: center; line-height: 1.5; }
+  .announcement .ann-lead { display: none; }
+  .hero-bottom { flex-wrap: wrap; gap: 10px; }
+}
+.detail-image { height: 300px; object-fit: contain; background: #f0ede6; }
+@media (max-width: 760px) { .detail-image { height: 240px; } }
