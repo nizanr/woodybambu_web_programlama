@@ -30,6 +30,7 @@ const addressSchema = new mongoose.Schema({
   city: { type: String, maxlength: 40 },
   district: { type: String, maxlength: 40 },
   line: { type: String, maxlength: 300 },
+  phone: { type: String, maxlength: 20 },
 });
 const userSchema = new mongoose.Schema(
   {
@@ -38,6 +39,11 @@ const userSchema = new mongoose.Schema(
     password: String,
     role: { type: String, enum: ROLES, default: "customer" },
     addresses: [addressSchema],
+    // KVKK aydınlatma metni onayı (üyelikte alınır).
+    kvkkAcceptedAt: Date,
+    // Şifre sıfırlama: yalnızca bağlantıdaki belirtecin SHA-256 özeti saklanır.
+    resetTokenHash: String,
+    resetTokenExpires: Date,
   },
   { timestamps: true },
 );
@@ -142,6 +148,8 @@ export const Order = mongoose.model(
       couponCode: String,
       total: Number,
       address: String,
+      phone: String,
+      city: String,
       status: { type: String, default: "pending" },
       paymentMode: String,
       paymentToken: String,

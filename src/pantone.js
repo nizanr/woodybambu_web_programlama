@@ -3,6 +3,7 @@
    Eşleme CIELAB uzayında en küçük ΔE ile yapılır; sonuç temsilidir,
    ekran rengi fiziksel Pantone kartelasıyla birebir aynı olmayabilir. */
 import { getNearestPantone } from "pantone-tcx";
+import { turkishColorName } from "./colorNames.js";
 
 const HEX = /^#[0-9a-f]{6}$/;
 const cache = new Map();
@@ -22,12 +23,22 @@ export function pantoneOf(hex) {
   return cache.get(h);
 }
 
-/** Tek bir renk seçeneğini tamamlar: ad boşsa Pantone adı, kod her zaman HEX'ten. */
+/** Müşteriye gösterilecek ad: yöneticinin verdiği ad; boşsa ya da eskiden
+    otomatik yazılan İngilizce Pantone adıysa Türkçe renk adı. */
+export function displayColorName(c) {
+  const hex = String(c?.hex || "").toLowerCase();
+  const name = typeof c?.name === "string" ? c.name.trim() : "";
+  const pt = pantoneOf(hex);
+  if (name && name !== pt?.name && name.toLowerCase() !== hex) return name;
+  return turkishColorName(hex) || name || hex;
+}
+
+/** Tek bir renk seçeneğini tamamlar: ad Türkçe, Pantone kodu her zaman HEX'ten
+    (yalnızca yönetim panelinde gösterilir). */
 export function withPantone(c) {
   const hex = String(c.hex).toLowerCase();
   const pt = pantoneOf(hex);
-  const name = typeof c.name === "string" ? c.name.trim() : "";
-  return { name: name || pt?.name || hex, hex, pantone: pt?.code || "" };
+  return { name: displayColorName(c), hex, pantone: pt?.code || "" };
 }
 
 /** Müşteriye gösterilecek renk seçenekleri. Seçenek tanımlı değilse

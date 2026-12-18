@@ -31,7 +31,8 @@ export function checkoutRequest({ order, lines, user, ip, callbackUrl }) {
   }));
   // iyzico: price, sepet kalemlerinin toplamına kuruşu kuruşuna eşit olmalı.
   const priceK = lines.reduce((s, i) => s + toKurus(i.price) * i.quantity, 0);
-  const address = { contactName, city: "Istanbul", country: "Turkey", address: order.address };
+  const city = order.city || "Istanbul";
+  const address = { contactName, city, country: "Turkey", address: order.address };
   return {
     locale: "tr",
     conversationId: id,
@@ -45,12 +46,12 @@ export function checkoutRequest({ order, lines, user, ip, callbackUrl }) {
       id: String(user.id || user._id),
       name,
       surname,
-      gsmNumber: "+905350000000",
+      gsmNumber: order.phone ? "+90" + order.phone.replace(/^\+?90|^0/, "") : "+905350000000",
       email,
       identityNumber: "74300864791",
       registrationAddress: order.address,
       ip: buyerIp(ip),
-      city: "Istanbul",
+      city,
       country: "Turkey",
     },
     shippingAddress: address,

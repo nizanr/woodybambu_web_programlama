@@ -11,6 +11,7 @@ import {
 const Studio = lazy(() => import("./Studio"));
 const Admin = lazy(() => import("./Admin"));
 import Balcony from "./Balcony.jsx";
+import { InfoPage, INFO_PAGES, infoHref } from "./Info.jsx";
 import "@fontsource-variable/dm-sans";
 import "@fontsource-variable/manrope";
 import "./style.css";
@@ -116,8 +117,12 @@ function useVisitorCount() {
 
 function App() {
   const [products, setProducts] = useState([]),
-    [user, setUser] = useState(null),
-    [page, setPage] = useState("home"),
+    // undefined: oturum henüz sorgulanıyor (çıkış yapılmış gibi görünmesin).
+    [user, setUser] = useState(undefined),
+    [page, setPage] = useState(() => {
+      const k = new URLSearchParams(location.search).get("sayfa");
+      return k && INFO_PAGES[k] ? "info:" + k : "home";
+    }),
     [category, setCategory] = useState("Tümü"),
     [search, setSearch] = useState(""),
     [sort, setSort] = useState("featured"),
@@ -130,6 +135,8 @@ function App() {
     [payment, setPayment] = useState(null),
     [busy, setBusy] = useState(false),
     [loadError, setLoadError] = useState(""),
+    [productsReady, setProductsReady] = useState(false),
+    [resetToken, setResetToken] = useState(""),
     [pageKey, setPageKey] = useState(0);
   const visitorCount = useVisitorCount();
   useEffect(() => {
@@ -220,7 +227,9 @@ function App() {
     api("/api/addresses")
       .then((list) => {
         setAddresses(list);
-        setAddressChoice(list[0]?._id || "new");
+        setAddressChoice((cur) =>
+          list.some((a) => a._id === cur && a.phone) ? cur : list.find((a) => a.phone)?._id || "new",
+        );
       })
       .catch(() => {});
   const loadNotifications = () =>
@@ -336,7 +345,7 @@ function App() {
     if (!isBuyer) return notify("Yönetici hesabıyla sipariş verilemez.");
     try {
       setCart(
-        await api("/api/cart/items", {
+        await api("/api/cart/items" + couponQuery(), {
           method: "POST",
           body: JSON.stringify({
             productId: p._id,
@@ -353,45 +362,76 @@ function App() {
       return false;
     }
   };
-  const setQuantity = async (line, quantity) => {
-    if (quantity < 1) return removeLine(line);
-    try {
-      await api("/api/cart/items/" + line.productId, {
-        method: "PATCH",
-        body: JSON.stringify({ quantity }),
-      });
-      await loadCart();
-    } catch (e) {
-      notify(e.message);
-    }
+  /* Sepet adedi: ekran hemen güncellenir (iyimser), istekler sırayla
+     gönderilir; art arda hızlı tıklamalar kaybolmaz. Sunucunun son yanıtı
+     (fiyat, kargo, stok) ekrandaki değerin yerine geçer. */
+  const cartQueue = useRef(Promise.resolve());
+  const pendingCart = useRef(0);
+  const couponQuery = () => (coupon ? "?coupon=" + encodeURIComponent(coupon) : "");
+  const queueCart = (url, opts) => {
+    pendingCart.current++;
+    const run = cartQueue.current.then(async () => {
+      try {
+        const next = await api(url + couponQuery(), opts);
+        if (pendingCart.current === 1) setCart(next);
+      } catch (e) {
+        notify(e.message);
+        await loadCart();
+      } finally {
+        pendingCart.current--;
+      }
+    });
+    cartQueue.current = run;
+    return run;
   };
-  const removeLine = async (line) => {
-    try {
-      await api("/api/cart/items/" + line.productId, { method: "DELETE" });
-      await loadCart();
-    } catch (e) {
-      notify(e.message);
-    }
+  const stepQuantity = (line, delta) => {
+    const now = cart.items.find((i) => i.productId === line.productId)?.quantity ?? line.quantity;
+    const quantity = now + delta;
+    if (quantity < 1) return;
+    if (quantity > line.stock) return notify(line.name + ": en fazla " + line.stock + " adet alabilirsiniz.");
+    setCart((c) => ({
+      ...c,
+      items: c.items.map((i) => (i.productId === line.productId ? { ...i, quantity } : i)),
+    }));
+    return queueCart("/api/cart/items/" + line.productId, {
+      method: "PATCH",
+      body: JSON.stringify({ quantity }),
+    });
+  };
+  const removeLine = (line) => {
+    setCart((c) => ({ ...c, items: c.items.filter((i) => i.productId !== line.productId) }));
+    notify(line.name + " sepetten çıkarıldı.");
+    return queueCart("/api/cart/items/" + line.productId, { method: "DELETE" });
   };
   const count = cart.items.reduce((s, i) => s + i.quantity, 0);
   useEffect(() => {
+    // Oturum ayrı ve önce sorgulanır: ürün listesi gelene kadar "çıkış
+    // yapılmış" görünüm gösterilmez (madde 41).
+    api("/api/me")
+      .then(setUser)
+      .catch(() => setUser(null));
     Promise.all([
       api("/api/products"),
-      api("/api/me"),
       api("/api/payment-config"),
       api("/api/settings/public"),
       api("/api/categories"),
       api("/api/consent"),
     ])
-      .then(([p, u, c, s, cats, cons]) => {
+      .then(([p, c, s, cats, cons]) => {
         setProducts(p);
-        setUser(u);
+        setProductsReady(true);
         setPayment(c);
         setSettings(s);
         setCategories(cats);
         setConsent(cons.analytics);
       })
       .catch((e) => setLoadError(e.message));
+    const resetToken = new URLSearchParams(location.search).get("reset");
+    if (resetToken && /^[a-f\d]{64}$/.test(resetToken)) {
+      setResetToken(resetToken);
+      setModal("reset");
+      history.replaceState({}, "", "/");
+    }
     const id = new URLSearchParams(location.search).get("payment");
     if (id)
       api("/api/orders/" + id + "/pay", { method: "POST" })
@@ -432,7 +472,22 @@ function App() {
   );
   if (sort === "low") shown.sort((a, b) => a.price - b.price);
   if (sort === "high") shown.sort((a, b) => b.price - a.price);
+  const openInfo = (k) => {
+    setModal(null);
+    setPage("info:" + k);
+    history.pushState({}, "", infoHref(k));
+    window.scrollTo(0, 0);
+  };
+  useEffect(() => {
+    const onPop = () => {
+      const k = new URLSearchParams(location.search).get("sayfa");
+      setPage(k && INFO_PAGES[k] ? "info:" + k : "home");
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
   const collection = () => {
+    if (location.search.includes("sayfa=")) history.pushState({}, "", "/");
     setPage("home");
     setPageKey(k => k + 1);
     setTimeout(
@@ -448,9 +503,7 @@ function App() {
       <div className="announcement" hidden={panelView}>
         Doğanın içinde, evinizin konforunda.{" "}
         <span>
-          {settings?.commerce.freeShipThreshold > 0
-            ? `${money(settings.commerce.freeShipThreshold)} üzeri ücretsiz teslimat ↗`
-            : "Güvenli ödeme · Kolay teslimat ↗"}
+          {shippingText(settings) || "Güvenli ödeme · Kolay teslimat"}
         </span>
       </div>
       <header className="navbar">
@@ -510,10 +563,12 @@ function App() {
           )}
           <button
             className="account"
-            aria-label={user ? `Hesabım (${user.name})` : "Hesabım / giriş yap"}
+            aria-label={user ? `Hesabım (${user.name})` : user === undefined ? "Hesap bilgisi yükleniyor" : "Giriş yap / üye ol"}
+            aria-busy={user === undefined}
+            disabled={user === undefined}
             onClick={() => setModal(user ? "account" : "login")}
           >
-            ♙ <span>{user ? user.name.split(" ")[0] : "Hesabım"}</span>
+            ♙ <span>{user ? user.name.split(" ")[0] : user === undefined ? "…" : "Giriş yap"}</span>
           </button>
           <button className="cart-btn" hidden={isStaff} onClick={() => setModal("cart")}>
             Sepet <span>{count}</span>
@@ -541,6 +596,14 @@ function App() {
             }}
           />
         </Suspense>
+      ) : page.startsWith("info:") ? (
+        <InfoPage
+          key={page}
+          name={page.slice(5)}
+          settings={settings}
+          onHome={collection}
+          onOpen={openInfo}
+        />
       ) : page === "about" ? (
         <main className="about page-transition" key={"about-" + pageKey}>
           <span className="eyebrow reveal">HİKÂYEMİZ</span>
@@ -645,7 +708,8 @@ function App() {
             <div className="reveal">
               <span>↗</span>
               <p>
-                Kapına kadar<small>₺15.000 üzeri ücretsiz teslimat</small>
+                Kapına kadar
+                <small>{shippingText(settings, true) || "Kolay teslimat"}</small>
               </p>
             </div>
           </section>
@@ -831,15 +895,23 @@ function App() {
           </div>
           <div>
             <strong>Hesabın</strong>
-            <button onClick={() => setModal(user ? "account" : "login")}>
-              Giriş / Üyelik
+            <button onClick={() => setModal(user ? "account" : "login")} disabled={user === undefined}>
+              {user ? "Hesabım" : "Giriş / Üyelik"}
             </button>
-            {!isStaff && <button onClick={openOrders}>Siparişlerim</button>}
+            {!isStaff && user && <button onClick={openOrders}>Siparişlerim</button>}
+          </div>
+          <div>
+            <strong>Yardım</strong>
+            {Object.entries(INFO_PAGES).map(([k, v]) => (
+              <a key={k} href={infoHref(k)} onClick={(e) => { e.preventDefault(); openInfo(k); }}>
+                {v.title}
+              </a>
+            ))}
           </div>
           <div>
             <strong>Birlikte tasarlayalım.</strong>
             <p>Bahçen için yeni bir başlangıç.</p>
-            <button onClick={() => setPage("about")}>
+            <button onClick={() => { setPage("about"); window.scrollTo(0, 0); }}>
               Hikâyemizi keşfet ↗
             </button>
           </div>
@@ -849,7 +921,7 @@ function App() {
           <span>Web Programlama Projesi · Nisa Nur Çakır & Zeynep Ulusoy</span>
         </div>
       </footer>
-      {settings?.analytics.optionalAnalytics && consent === null && !isStaff && (
+      {settings?.analytics.optionalAnalytics && consent === null && !isStaff && !modal && (
         <div className="consent" role="region" aria-label="Analitik izni">
           <p>
             Ürünleri nasıl incelediğinizi anonim olarak ölçmek için izninizi
@@ -902,7 +974,7 @@ function App() {
           <section
             role="dialog"
             aria-modal="true"
-            aria-label="Hesap ve alışveriş penceresi"
+            aria-label={MODAL_LABELS[modal] || (modal === "detail" ? selected?.name : null) || "Pencere"}
             className={"modal " + (modal === "cart" ? "cart-modal" : "")}
             onClick={(e) => e.stopPropagation()}
           >
@@ -926,11 +998,11 @@ function App() {
                     e.preventDefault();
                     setBusy(true);
                     try {
+                      const body = Object.fromEntries(new FormData(e.target));
+                      if (modal === "register") body.kvkk = body.kvkk === "on";
                       const u = await api("/api/auth/" + modal, {
                         method: "POST",
-                        body: JSON.stringify(
-                          Object.fromEntries(new FormData(e.target)),
-                        ),
+                        body: JSON.stringify(body),
                       });
                       setUser(u);
                       if (u.role === "admin") {
@@ -982,6 +1054,17 @@ function App() {
                       }
                     />
                   </label>
+                  {modal === "register" && (
+                    <label className="check">
+                      <input type="checkbox" name="kvkk" required />
+                      <span>
+                        <a href={infoHref("kvkk")} target="_blank" rel="noopener">
+                          KVKK aydınlatma metnini
+                        </a>{" "}
+                        okudum, kişisel verilerimin üyelik ve sipariş için işlenmesini kabul ediyorum.
+                      </span>
+                    </label>
+                  )}
                   <button className="primary" disabled={busy}>
                     {busy
                       ? "Lütfen bekleyin…"
@@ -990,6 +1073,11 @@ function App() {
                         : "Hesap oluştur"}
                   </button>
                 </form>
+                {modal === "login" && (
+                  <button className="text-btn" onClick={() => setModal("forgot")}>
+                    Şifremi unuttum
+                  </button>
+                )}
                 <button
                   className="text-btn"
                   onClick={() =>
@@ -1002,11 +1090,23 @@ function App() {
                 </button>
               </>
             )}
+            {modal === "forgot" && <ForgotForm notify={notify} onBack={() => setModal("login")} />}
+            {modal === "reset" && (
+              <ResetForm
+                token={resetToken}
+                notify={notify}
+                onDone={() => {
+                  setResetToken("");
+                  setModal("login");
+                }}
+              />
+            )}
             {modal === "account" && user && (
               <>
                 <h2>Merhaba, {user.name}</h2>
                 <p>{user.email}</p>
                 <span className="badge">{ROLE_LABELS[user.role] || user.role}</span>
+                <ProfileForm user={user} setUser={setUser} notify={notify} />
                 <div className="account-actions">
                   {!isStaff && (
                     <button className="primary" onClick={openOrders}>
@@ -1065,7 +1165,9 @@ function App() {
                       <strong>{a.title}</strong>
                       <p>
                         {a.fullName}, {a.line}, {a.district}/{a.city}
+                        {a.phone ? ` · ${a.phone}` : ""}
                       </p>
+                      {!a.phone && <small className="warn">Telefon eksik: siparişte kullanmak için adresi yeniden ekleyin.</small>}
                     </div>
                     <button
                       className="text-btn"
@@ -1181,31 +1283,50 @@ function App() {
                   <>
                     {cart.items.map((i) => (
                       <div className="cart-item" key={i.productId}>
-                        <img src={i.image} alt="" />
-                        <div>
+                        <img
+                          src={i.image || products.find((p) => p._id === i.productId)?.image || PLACEHOLDER_IMG}
+                          alt={i.name}
+                          onError={(e) => {
+                            if (!e.currentTarget.src.endsWith(PLACEHOLDER_IMG)) e.currentTarget.src = PLACEHOLDER_IMG;
+                          }}
+                        />
+                        <div className="cart-line">
                           <strong>{i.name}</strong>
+                          {i.colorName && (
+                            <span className="cart-color">
+                              <i style={{ background: i.color }} aria-hidden="true" /> Renk: {i.colorName}
+                            </span>
+                          )}
                           <p>
-                            {money(i.price)}
+                            {money(i.price)} / adet
                             {!i.isActive && <em className="warn"> · {VAL.VAL004}</em>}
                           </p>
                           <div className="quantity">
                             <button
-                              aria-label="Adedi azalt"
-                              onClick={() => setQuantity(i, i.quantity - 1)}
+                              aria-label={`${i.name} adedini azalt`}
+                              title={i.quantity <= 1 ? "Ürünü çıkarmak için Kaldır'a basın" : undefined}
+                              disabled={i.quantity <= 1}
+                              onClick={() => stepQuantity(i, -1)}
                             >
                               −
                             </button>
-                            <span>{i.quantity}</span>
+                            <span aria-live="polite">{i.quantity}</span>
                             <button
-                              aria-label="Adedi artır"
+                              aria-label={`${i.name} adedini artır`}
                               disabled={i.quantity >= i.stock}
-                              onClick={() => setQuantity(i, i.quantity + 1)}
+                              onClick={() => stepQuantity(i, 1)}
                             >
                               +
                             </button>
                             <button onClick={() => removeLine(i)}>Kaldır</button>
                           </div>
+                          {i.quantity >= i.stock && (
+                            <small className="muted">Bu üründen en fazla {i.stock} adet alabilirsiniz.</small>
+                          )}
                         </div>
+                        <strong className="line-total" aria-label={`Satır toplamı ${money(i.price * i.quantity)}`}>
+                          {money(i.price * i.quantity)}
+                        </strong>
                       </div>
                     ))}
                     {settings?.commerce.couponEnabled && (
@@ -1241,6 +1362,12 @@ function App() {
                       )}
                       <dt>Kargo</dt>
                       <dd>{cart.summary?.shipping ? money(cart.summary.shipping) : "Ücretsiz"}</dd>
+                      {cart.summary?.shipping > 0 && settings?.commerce.freeShipThreshold > 0 && (
+                        <dd className="ship-hint">
+                          {money(settings.commerce.freeShipThreshold - (cart.summary.subtotal - (cart.summary.discount || 0)))} daha
+                          ekleyin, kargo ücretsiz olsun.
+                        </dd>
+                      )}
                       <dt className="total">Genel toplam</dt>
                       <dd className="total">{money(cart.summary?.total)}</dd>
                     </dl>
@@ -1259,15 +1386,31 @@ function App() {
                         onSubmit={async (e) => {
                           e.preventDefault();
                           const f = new FormData(e.target);
-                          const addressId = f.get("addressId");
+                          let addressId = f.get("addressId");
                           setBusy(true);
                           try {
+                            await cartQueue.current;
+                            if (!addressId || addressId === "new") {
+                              // Yeni adres hesaba kaydedilir; sipariş bu adresle verilir.
+                              const saved = await api("/api/addresses", {
+                                method: "POST",
+                                body: JSON.stringify({
+                                  title: "Teslimat adresi",
+                                  fullName: f.get("fullName"),
+                                  phone: f.get("phone"),
+                                  city: f.get("city"),
+                                  district: f.get("district"),
+                                  line: f.get("line"),
+                                }),
+                              });
+                              addressId = saved._id;
+                              await loadAddresses();
+                              setAddressChoice(saved._id);
+                            }
                             const r = await api("/api/orders", {
                               method: "POST",
                               body: JSON.stringify({
-                                ...(addressId && addressId !== "new"
-                                  ? { addressId }
-                                  : { address: f.get("address") }),
+                                addressId,
                                 acceptTerms: f.get("ch_distance_sales") === "on",
                                 couponCode: cart.summary?.couponCode,
                               }),
@@ -1303,27 +1446,27 @@ function App() {
                             onChange={(e) => setAddressChoice(e.target.value)}
                           >
                             {addresses.map((a) => (
-                              <option key={a._id} value={a._id}>
+                              <option key={a._id} value={a._id} disabled={!a.phone}>
                                 {a.title} — {a.line}, {a.district}/{a.city}
+                                {a.phone ? "" : " (telefon eksik)"}
                               </option>
                             ))}
-                            <option value="new">Yeni adres yaz</option>
+                            <option value="new">Yeni adres ekle</option>
                           </select>
                         </label>
-                        {addressChoice === "new" && (
-                          <label>
-                            Adres
-                            <textarea
-                              name="address"
-                              minLength="10"
-                              maxLength="500"
-                              placeholder="Ad soyad, il, ilçe, mahalle, sokak ve kapı numarası"
-                            />
-                          </label>
-                        )}
+                        {addressChoice === "new" && <AddressFields />}
                         <label className="check">
-                          <input type="checkbox" name="ch_distance_sales" />
-                          Ön bilgilendirme formunu ve mesafeli satış sözleşmesini okudum, onaylıyorum.
+                          <input type="checkbox" name="ch_distance_sales" required />
+                          <span>
+                            <a href={infoHref("on-bilgilendirme")} target="_blank" rel="noopener">
+                              Ön bilgilendirme formunu
+                            </a>{" "}
+                            ve{" "}
+                            <a href={infoHref("mesafeli-satis")} target="_blank" rel="noopener">
+                              mesafeli satış sözleşmesini
+                            </a>{" "}
+                            okudum, onaylıyorum.
+                          </span>
                         </label>
                         <button className="primary" disabled={busy || !cart.items.length}>
                           {busy
@@ -1342,7 +1485,12 @@ function App() {
               <>
                 <h2>Siparişlerim</h2>
                 {!orders.length ? (
-                  <p>Henüz siparişin yok.</p>
+                  <>
+                    <p>Henüz siparişin yok.</p>
+                    <button className="primary" onClick={() => { setModal(null); collection(); }}>
+                      Alışverişe başla ↗
+                    </button>
+                  </>
                 ) : (
                   orders.map((o) => (
                     <div className="order" key={o._id}>
@@ -1352,7 +1500,7 @@ function App() {
                       </div>
                       <p>
                         {o.items
-                          .map((i) => `${i.name} × ${i.quantity}`)
+                          .map((i) => `${i.name}${i.colorName ? ` (${i.colorName})` : ""} × ${i.quantity}`)
                           .join(", ")}
                       </p>
                       <p className="muted">
@@ -1431,9 +1579,33 @@ function AddressForm({ onSave, notify }) {
         Adres başlığı
         <input name="title" maxLength="40" placeholder="Ev, iş…" />
       </label>
+      <AddressFields />
+      <button className="primary" disabled={busy}>Adresi kaydet</button>
+    </form>
+  );
+}
+
+/* Teslimat adresi alanları: ad soyad, telefon, il, ilçe, açık adres (madde 29). */
+function AddressFields() {
+  return (
+    <div className="address-fields">
       <label>
         Ad soyad
         <input name="fullName" required maxLength="80" autoComplete="name" />
+      </label>
+      <label>
+        Telefon
+        <input
+          name="phone"
+          type="tel"
+          required
+          inputMode="tel"
+          maxLength="20"
+          autoComplete="tel"
+          placeholder="05xx xxx xx xx"
+          pattern="^(\+90|0)?\s*[2-5][\d\s]{9,13}$"
+          title="10 haneli telefon numarası, ör. 0532 123 45 67"
+        />
       </label>
       <label>
         İl
@@ -1443,12 +1615,198 @@ function AddressForm({ onSave, notify }) {
         İlçe
         <input name="district" required maxLength="40" autoComplete="address-level2" />
       </label>
-      <label>
+      <label className="wide">
         Açık adres
-        <textarea name="line" required minLength="10" maxLength="300" autoComplete="street-address" />
+        <textarea
+          name="line"
+          required
+          minLength="10"
+          maxLength="300"
+          autoComplete="street-address"
+          placeholder="Mahalle, sokak, bina ve daire numarası"
+        />
       </label>
-      <button className="primary" disabled={busy}>Adresi kaydet</button>
-    </form>
+    </div>
+  );
+}
+
+const PLACEHOLDER_IMG = "/images/garden-hero.png";
+const MODAL_LABELS = {
+  login: "Giriş yap",
+  register: "Üye ol",
+  forgot: "Şifremi unuttum",
+  reset: "Yeni şifre belirle",
+  account: "Hesabım",
+  cart: "Sepetin",
+  orders: "Siparişlerim",
+};
+
+function shippingText(settings, short) {
+  const c = settings?.commerce;
+  if (!c) return "";
+  const free = c.freeShipThreshold > 0,
+    fee = c.shippingFee > 0;
+  if (free && fee)
+    return short
+      ? `${money(c.freeShipThreshold)} üzeri ücretsiz, altında kargo ${money(c.shippingFee)}`
+      : `${money(c.freeShipThreshold)} üzeri ücretsiz teslimat · altındaki siparişlerde kargo ${money(c.shippingFee)}`;
+  if (fee) return `Kargo ücreti ${money(c.shippingFee)}`;
+  return "Ücretsiz teslimat";
+}
+
+function ForgotForm({ notify, onBack }) {
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState("");
+  return (
+    <>
+      <span className="eyebrow">HESABINA DÖN</span>
+      <h2>Şifremi unuttum</h2>
+      {done ? (
+        <p>{done}</p>
+      ) : (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setBusy(true);
+            try {
+              const r = await api("/api/auth/forgot", {
+                method: "POST",
+                body: JSON.stringify({ email: new FormData(e.target).get("email") }),
+              });
+              setDone(r.message);
+              if (r.devLink) console.info("Şifre sıfırlama bağlantısı (geliştirme):", r.devLink);
+            } catch (err) {
+              notify(err.message);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <p className="muted">Hesabınızın e-posta adresini yazın; şifre yenileme bağlantısı gönderelim.</p>
+          <label>
+            E-posta
+            <input name="email" type="email" required autoComplete="email" />
+          </label>
+          <button className="primary" disabled={busy}>
+            {busy ? "Lütfen bekleyin…" : "Bağlantı gönder"}
+          </button>
+        </form>
+      )}
+      <button className="text-btn" onClick={onBack}>
+        ← Girişe dön
+      </button>
+    </>
+  );
+}
+
+function ResetForm({ token, notify, onDone }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <>
+      <h2>Yeni şifre belirle</h2>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const f = new FormData(e.target);
+          if (f.get("password") !== f.get("password2")) return notify("Şifreler aynı değil.");
+          setBusy(true);
+          try {
+            const r = await api("/api/auth/reset", {
+              method: "POST",
+              body: JSON.stringify({ token, password: f.get("password") }),
+            });
+            notify(r.message);
+            onDone();
+          } catch (err) {
+            notify(err.message);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <label>
+          Yeni şifre
+          <input name="password" type="password" required minLength="8" maxLength="128" autoComplete="new-password" />
+        </label>
+        <label>
+          Yeni şifre (tekrar)
+          <input name="password2" type="password" required minLength="8" maxLength="128" autoComplete="new-password" />
+        </label>
+        <button className="primary" disabled={busy}>
+          {busy ? "Lütfen bekleyin…" : "Şifreyi güncelle"}
+        </button>
+      </form>
+    </>
+  );
+}
+
+/* Hesabım: ad, e-posta ve şifre değiştirme (madde 32). */
+function ProfileForm({ user, setUser, notify }) {
+  const [busy, setBusy] = useState(false);
+  const submit = (fn) => async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await fn(new FormData(e.target), e.target);
+    } catch (err) {
+      notify(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <details className="address-form profile-form">
+      <summary>Hesap bilgilerimi düzenle</summary>
+      <form
+        className="admin-form"
+        onSubmit={submit(async (f) => {
+          const body = { name: f.get("name"), email: f.get("email") };
+          if (body.email.trim().toLowerCase() !== user.email) body.currentPassword = f.get("currentPassword");
+          setUser(await api("/api/me", { method: "PATCH", body: JSON.stringify(body) }));
+          notify("Hesap bilgileriniz güncellendi");
+        })}
+      >
+        <label>
+          Ad soyad
+          <input name="name" defaultValue={user.name} required maxLength="80" autoComplete="name" />
+        </label>
+        <label>
+          E-posta
+          <input name="email" defaultValue={user.email} required autoComplete="email" />
+        </label>
+        <label>
+          Mevcut şifre (e-posta değişirse gerekir)
+          <input name="currentPassword" type="password" maxLength="128" autoComplete="current-password" />
+        </label>
+        <button className="secondary" disabled={busy}>Bilgileri kaydet</button>
+      </form>
+      <form
+        className="admin-form"
+        onSubmit={submit(async (f, form) => {
+          if (f.get("newPassword") !== f.get("newPassword2")) throw Error("Yeni şifreler aynı değil.");
+          await api("/api/me/password", {
+            method: "POST",
+            body: JSON.stringify({ currentPassword: f.get("currentPassword"), newPassword: f.get("newPassword") }),
+          });
+          form.reset();
+          notify("Şifreniz değiştirildi");
+        })}
+      >
+        <label>
+          Mevcut şifre
+          <input name="currentPassword" type="password" required maxLength="128" autoComplete="current-password" />
+        </label>
+        <label>
+          Yeni şifre
+          <input name="newPassword" type="password" required minLength="8" maxLength="128" autoComplete="new-password" />
+        </label>
+        <label>
+          Yeni şifre (tekrar)
+          <input name="newPassword2" type="password" required minLength="8" maxLength="128" autoComplete="new-password" />
+        </label>
+        <button className="secondary" disabled={busy}>Şifreyi değiştir</button>
+      </form>
+    </details>
   );
 }
 

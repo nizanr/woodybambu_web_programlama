@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { pantoneOf } from "./pantone.js";
+import { turkishColorName } from "./colorNames.js";
 import {
   money,
   ROLE_LABELS,
@@ -139,12 +140,12 @@ function Products({ data, editing, setEditing, send, notify }) {
   const isFile = (v) => v.startsWith("https://") || v.startsWith("/uploads/");
   const [modelUrl, setModelUrl] = useState("");
   // Renk seçenekleri: ad boş bırakılırsa ya da otomatik ise HEX'e en yakın
-  // Pantone TCX adı kullanılır; yönetici adı elle değiştirebilir.
+  // Türkçe renk adı kullanılır; yönetici adı elle değiştirebilir.
   const toRows = (list) =>
     (list || []).map((c) => ({
       hex: c.hex,
       name: c.name || "",
-      auto: !c.name || c.name === pantoneOf(c.hex)?.name,
+      auto: !c.name || c.name === pantoneOf(c.hex)?.name || c.name === turkishColorName(c.hex),
     }));
   const [colors, setColors] = useState(toRows(editing?.colors));
   useEffect(() => setColors(toRows(editing?.colors)), [editing]);
@@ -180,7 +181,7 @@ function Products({ data, editing, setEditing, send, notify }) {
           f.image = images[0];
           f.colors = colors.map((c) => ({
             hex: c.hex,
-            name: (c.auto ? pantoneOf(c.hex)?.name : c.name.trim()) || pantoneOf(c.hex)?.name || c.hex,
+            name: (c.auto ? turkishColorName(c.hex) : c.name.trim()) || turkishColorName(c.hex) || c.hex,
           }));
           f.model3dUrl = modelKind === "url" ? modelUrl.trim() : modelKind;
           delete f.modelUrl;
@@ -282,7 +283,7 @@ function Products({ data, editing, setEditing, send, notify }) {
           <strong>Renk seçenekleri ({colors.length}/8)</strong>
           <small className="muted">
             Müşteri bu renkler arasından seçim yapar. Ad boş bırakılırsa en yakın
-            Pantone rengi adı otomatik yazılır.
+            Türkçe renk adı otomatik yazılır (Pantone kodu yalnızca burada görünür).
           </small>
           {colors.map((c, i) => {
             const pt = pantoneOf(c.hex);
@@ -295,9 +296,9 @@ function Products({ data, editing, setEditing, send, notify }) {
                   onChange={(e) => setRow(i, { hex: e.target.value })}
                 />
                 <input
-                  value={c.auto ? pt?.name || "" : c.name}
+                  value={c.auto ? turkishColorName(c.hex) : c.name}
                   maxLength="30"
-                  placeholder={pt?.name || "Renk adı"}
+                  placeholder={turkishColorName(c.hex) || "Renk adı"}
                   aria-label={`${i + 1}. renk adı`}
                   onChange={(e) => setRow(i, { name: e.target.value, auto: !e.target.value.trim() })}
                 />
