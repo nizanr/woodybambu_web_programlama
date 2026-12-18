@@ -1,7 +1,7 @@
 // FR-034 / BR-025 — balkon önerisi saf fonksiyon testleri (veritabanı gerekmez).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { recommend, place, sizeOf, validBalcony, WALKWAY_CM } from "../server/balcony.js";
+import { recommend, place, sizeOf, validBalcony, WALKWAY_CM, SIDE_CLEARANCE_CM } from "../server/balcony.js";
 
 const P = [
   { _id: 1, name: "Kanepe", price: 24990, stock: 12, model3dUrl: "builtin:sofa" },
@@ -20,11 +20,27 @@ test("balcony size validation (VAL-021)", () => {
 
 test("placement keeps a walkway and rotates when needed", () => {
   assert.equal(place(200, 85, 150, 120), null);
-  const p = place(70, 195, 300, 120);
+  const p = place(70, 195, 300, 140);
   assert.equal(p.rotated, true);
-  assert.ok(p.w <= 300 && p.d <= 120);
+  assert.ok(p.w <= 300 && p.d + WALKWAY_CM <= 140);
   const q = place(58, 60, 100, 200);
-  assert.ok(q.d + WALKWAY_CM <= 200 || q.w + WALKWAY_CM <= 100);
+  assert.ok(q.d + WALKWAY_CM <= 200);
+});
+
+test("door-side walkway is never below 60 cm (300×120 balcony)", () => {
+  const r = recommend(P, 300, 120);
+  for (const o of [...r.items, ...r.sets]) {
+    assert.equal(o.fit.walkway, "wall");
+    assert.ok(120 - o.fit.d >= WALKWAY_CM, `${o.title || o.product.name}: geçiş ${120 - o.fit.d} cm`);
+  }
+  // 180×90 masa 300×120 balkona 60 cm geçişle sığmaz.
+  assert.ok(!r.items.some((i) => i.product.name === "Masa"));
+});
+
+test("a 45 cm chair is not suggested for a 50 cm wide balcony", () => {
+  const narrow = [{ _id: 9, name: "Dar sandalye", price: 100, stock: 3, model3dUrl: "builtin:chair", widthCm: 45, depthCm: 45 }];
+  assert.equal(recommend(narrow, 50, 150).items.length, 0);
+  assert.equal(recommend(narrow, 45 + 2 * SIDE_CLEARANCE_CM, 150).items.length, 1);
 });
 
 test("sizes fall back to the model type", () => {
@@ -34,7 +50,7 @@ test("sizes fall back to the model type", () => {
 });
 
 test("small balcony gets only what fits; sets respect stock", () => {
-  const small = recommend(P, 150, 100);
+  const small = recommend(P, 150, 130);
   assert.deepEqual(small.items.map((i) => i.product.name), ["Sandalye"]);
   assert.equal(small.sets.length, 0);
   const big = recommend(P, 600, 350);

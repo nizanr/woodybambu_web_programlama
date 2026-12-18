@@ -16,11 +16,27 @@ const VAL021 = "Balkon eni ve derinliği 50–2000 cm arasında tam sayı olmal�
 const valid = (v) => Number.isInteger(v) && v >= 50 && v <= 2000;
 const cm = (v) => `${Math.round(v)} cm`;
 
+/* Yüzde ile belirtme hâli eki: %60'ı, %47'si, %10'u, %4'ü (madde 16).
+   Ek, sayının okunuşundaki son kelimeye göre seçilir. */
+const UNITS = ["", "i", "si", "ü", "ü", "i", "sı", "si", "i", "u"];
+const TENS = ["", "u", "si", "u", "ı", "si", "ı", "i", "i", "ı"];
+export function percentOf(n) {
+  const v = Math.round(Math.abs(n));
+  let suffix;
+  if (v === 0) suffix = "ı";
+  else if (v % 10) suffix = UNITS[v % 10];
+  else if (v % 100) suffix = TENS[(v % 100) / 10];
+  else if (v % 1000) suffix = "ü"; // yüz
+  else suffix = "i"; // bin
+  return `%${v}'${suffix}`;
+}
+
 function Plan({ balcony, option }) {
   const { width: W, depth: D } = balcony;
   const pad = Math.max(W, D) * 0.06;
   const fit = option?.fit;
-  const font = Math.max(Math.min(W, D) * 0.09, 12);
+  // Yazı boyu planın büyüklüğüyle orantılı: küçük balkonda dev yazı olmaz (madde 18).
+  const font = Math.max(W, D) * 0.045;
   return (
     <svg
       className="balcony-plan"
@@ -41,12 +57,12 @@ function Plan({ balcony, option }) {
         Duvar / kapı tarafı
       </text>
       <rect x="0" y="0" width={W} height={D} className="plan-floor" />
-      {fit &&
-        (fit.walkway === "wall" ? (
-          <rect x="0" y="0" width={W} height={fit.y} fill="url(#walk)" />
-        ) : (
-          <rect x="0" y="0" width={fit.x} height={D} fill="url(#walk)" />
-        ))}
+      {fit && <rect x="0" y="0" width={W} height={fit.y} fill="url(#walk)" />}
+      {fit && fit.y >= font * 1.4 && (
+        <text className="plan-walk" x={W / 2} y={fit.y / 2} fontSize={font * 0.8} textAnchor="middle" dominantBaseline="central">
+          Geçiş · {Math.round(fit.y)} cm
+        </text>
+      )}
       {fit &&
         option.rects.map((r, i) => (
           <g key={i}>
@@ -126,7 +142,12 @@ export default function Balcony({ api, products, onPreview, onDetail }) {
       .filter(Boolean);
   };
   const run = async (w, d) => {
-    if (!valid(w) || !valid(d)) return setError(VAL021);
+    if (!valid(w) || !valid(d)) {
+      // Geçersiz ölçüde eski plan ekranda kalmaz (madde 17).
+      setResult(null);
+      setSelected(null);
+      return setError(VAL021);
+    }
     setError("");
     setBusy(true);
     try {
@@ -167,7 +188,7 @@ export default function Balcony({ api, products, onPreview, onDetail }) {
               : `${cm(o.size.w)} × ${cm(o.size.d)}${o.size.h ? ` × ${cm(o.size.h)}` : ""}`}
           </span>
           <span className="balcony-meta">
-            {money(isSet ? o.total : o.product.price)} · alanın %{o.usage}'i
+            {money(isSet ? o.total : o.product.price)} · alanın {percentOf(o.usage)}
             {o.fit.rotated ? " · yan çevrilmiş" : ""}
           </span>
         </button>
@@ -209,7 +230,10 @@ export default function Balcony({ api, products, onPreview, onDetail }) {
               max="2000"
               step="1"
               value={width}
-              onChange={(e) => setWidth(e.target.value)}
+              onChange={(e) => {
+                setWidth(e.target.value);
+                setError("");
+              }}
               placeholder="örn. 300"
               aria-describedby="balcony-error"
             />
@@ -226,7 +250,10 @@ export default function Balcony({ api, products, onPreview, onDetail }) {
               max="2000"
               step="1"
               value={depth}
-              onChange={(e) => setDepth(e.target.value)}
+              onChange={(e) => {
+                setDepth(e.target.value);
+                setError("");
+              }}
               placeholder="örn. 150"
               aria-describedby="balcony-error"
             />
@@ -253,8 +280,8 @@ export default function Balcony({ api, products, onPreview, onDetail }) {
           <div className="balcony-list">
             {!options.length ? (
               <p className="balcony-empty">
-                Bu ölçüye {result.walkwayCm} cm yürüme payı bırakarak sığan bir ürünümüz yok.
-                Daha küçük bir köşe için tek sandalyeyi ya da ölçüleri yeniden deneyin.
+                Bu ölçüye kapı tarafında {result.walkwayCm} cm geçiş ve yanlarda {result.sideClearanceCm} cm
+                pay bırakarak sığan bir ürünümüz yok. Ölçüleri kontrol edip yeniden deneyin.
               </p>
             ) : (
               <>
@@ -283,8 +310,9 @@ export default function Balcony({ api, products, onPreview, onDetail }) {
             <small>
               Planda M masa, S sandalye, K kanepe, Ş şezlong; taralı alan geçiş payıdır.
               <br />
-              Öneriler yaklaşıktır: mobilya korkuluk tarafına yerleştirilir ve en az{" "}
-              {result.walkwayCm} cm geçiş payı bırakılır. Kapı ve pencere açılımını ayrıca
+              Öneriler yaklaşıktır: mobilya korkuluk tarafına yerleştirilir; kapı tarafında
+              balkonun tüm eni boyunca en az {result.walkwayCm} cm geçiş, mobilyanın iki yanında
+              en az {result.sideClearanceCm} cm boşluk bırakılır. Kapı ve pencere açılımını ayrıca
               kontrol edin. Yalnızca stokta olan ürünler önerilir.
             </small>
           </div>

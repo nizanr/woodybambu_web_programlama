@@ -30,6 +30,7 @@ const addressSchema = new mongoose.Schema({
   city: { type: String, maxlength: 40 },
   district: { type: String, maxlength: 40 },
   line: { type: String, maxlength: 300 },
+  phone: { type: String, maxlength: 20 },
 });
 const userSchema = new mongoose.Schema(
   {
@@ -38,6 +39,11 @@ const userSchema = new mongoose.Schema(
     password: String,
     role: { type: String, enum: ROLES, default: "customer" },
     addresses: [addressSchema],
+    // KVKK aydınlatma metni onayı (üyelikte alınır).
+    kvkkAcceptedAt: Date,
+    // Şifre sıfırlama: yalnızca bağlantıdaki belirtecin SHA-256 özeti saklanır.
+    resetTokenHash: String,
+    resetTokenExpires: Date,
   },
   { timestamps: true },
 );
@@ -68,11 +74,14 @@ const productSchema = new mongoose.Schema(
     image: String,
     images: [String],
     description: String,
+    // Malzeme bilgisi (ürün detayında). Boşsa türe göre varsayılan metin gösterilir.
+    material: String,
     color: String,
     // Renk seçenekleri: müşteri seçer; 3D önizleme ve sipariş satırına yansır.
     // pantone: HEX'e en yakın Pantone TCX kodu (ör. "16-1324 TCX"), sunucu doldurur.
     colors: [
-      new mongoose.Schema({ name: String, hex: String, pantone: String }, { _id: false }),
+      // image: bu renge ait ürün fotoğrafı (galeriden biri, isteğe bağlı).
+      new mongoose.Schema({ name: String, hex: String, pantone: String, image: String }, { _id: false }),
     ],
     // "" → 3D model yok; "builtin:<chair|sofa|table|lounger>" → temsili
     // Three.js modeli; https://…/*.glb|gltf → harici model dosyası.
@@ -142,6 +151,8 @@ export const Order = mongoose.model(
       couponCode: String,
       total: Number,
       address: String,
+      phone: String,
+      city: String,
       status: { type: String, default: "pending" },
       paymentMode: String,
       paymentToken: String,

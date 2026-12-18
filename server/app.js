@@ -43,6 +43,9 @@ import {
   validBalcony,
   validProductSize,
   DEFAULT_SIZES,
+  SIZE_RANGES,
+  kindOf,
+  unrealisticSize,
 } from "./balcony.js";
 import { UPLOAD_PATH, uploadDir, storageMode, sniffFile, saveFile, readLocal } from "./storage.js";
 import { model3dEnabled, submitJob, jobStatus, fetchResult, MAX_GLB_BYTES } from "./model3d.js";
@@ -249,16 +252,130 @@ export function createApp(uri, { paymentClient } = {}) {
   });
 
   const attempts = new Map();
-  app.post("/api/auth/:action", async (req, res) => {
-    const { name, email, password } = req.body;
-    const key = req.ip;
-    const a = attempts.get(key) || { count: 0, time: Date.now() };
+  const tooMany = (req, limit = 30) => {
+    const a = attempts.get(req.ip) || { count: 0, time: Date.now() };
     if (Date.now() - a.time > 600000) {
       a.count = 0;
       a.time = Date.now();
     }
-    attempts.set(key, a);
-    if (++a.count > 30)
+    attempts.set(req.ip, a);
+    return ++a.count > limit;
+  };
+  const sha = (v) => crypto.createHash("sha256").update(v).digest("hex");
+  /* Şifremi unuttum: tek kullanımlık, 1 saat geçerli bağlantı. Hesabın var
+     olup olmadığı yanıttan anlaşılmaz. E-posta RESEND_API_KEY ile gönderilir;
+     e-posta servisi tanımlı değilse bağlantı Admin'e bildirim olarak düşer
+     (DEC-06 kararı verilene kadar). */
+  const FORGOT_OK = "Bu e-posta adresiyle bir hesap varsa şifre sıfırlama bağlantısı gönderildi.";
+  app.post("/api/auth/forgot", async (req, res) => {
+    if (tooMany(req)) return fail(res, 429, "Çok fazla deneme. 10 dakika sonra tekrar deneyin.");
+    const { email } = req.body;
+    if (typeof email !== "string" || !/^\S+@\S+\.\S+$/.test(email.trim()))
+      return fail(res, 400, MSG.VAL001);
+    const u = await User.findOne({ email: email.trim().toLowerCase() });
+    if (!u) return res.json({ message: FORGOT_OK });
+    const token = crypto.randomBytes(32).toString("hex");
+    u.resetTokenHash = sha(token);
+    u.resetTokenExpires = new Date(Date.now() + 3600000);
+    await u.save();
+    // Bağlantı yalnızca yapılandırılmış adresle kurulur: istekteki Host
+    // başlığına güvenilmez (sahte alan adına belirteç gönderilmesin).
+    const base = appUrl || (process.env.NODE_ENV !== "production" ? `${req.protocol}://${req.get("host")}` : "");
+    const link = `${base}/?reset=${token}`;
+    await audit(req, "password_reset_request", u.id);
+    if (process.env.RESEND_API_KEY && base) {
+      try {
+        const r = await fetch("https://api.resend.com/emails", {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + process.env.RESEND_API_KEY,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            from: process.env.MAIL_FROM || "Woody Bambu <onboarding@resend.dev>",
+            to: u.email,
+            subject: "Woody Bambu şifre sıfırlama",
+            text: `Merhaba ${u.name},\n\nŞifrenizi yenilemek için bu bağlantıyı 1 saat içinde açın:\n${link}\n\nBu isteği siz yapmadıysanız bu e-postayı yok sayabilirsiniz.`,
+          }),
+        });
+        if (!r.ok) throw Error("HTTP " + r.status);
+      } catch (e) {
+        console.error("reset mail:", e.message);
+      }
+    } else {
+      await notifyStaff(
+        "password_reset",
+        `${u.email} şifre sıfırlama istedi. E-posta servisi tanımlı olmadığı için bağlantıyı üyeye siz iletin: ${link}`,
+        "admin",
+      );
+    }
+    res.json({
+      message: FORGOT_OK,
+      // Geliştirme/test ortamında bağlantı doğrudan döner.
+      ...(process.env.NODE_ENV !== "production" ? { devLink: link } : {}),
+    });
+  });
+  app.post("/api/auth/reset", async (req, res) => {
+    if (tooMany(req)) return fail(res, 429, "Çok fazla deneme. 10 dakika sonra tekrar deneyin.");
+    const { token, password } = req.body;
+    if (typeof token !== "string" || !/^[a-f\d]{64}$/.test(token))
+      return fail(res, 400, "Bağlantı geçersiz veya süresi dolmuş.");
+    if (typeof password !== "string" || password.length < 8 || password.length > 128)
+      return fail(res, 400, "Şifre 8–128 karakter olmalıdır.");
+    const u = await User.findOne({ resetTokenHash: sha(token), resetTokenExpires: { $gt: new Date() } });
+    if (!u) return fail(res, 400, "Bağlantı geçersiz veya süresi dolmuş.");
+    u.password = await bcrypt.hash(password, 12);
+    u.resetTokenHash = undefined;
+    u.resetTokenExpires = undefined;
+    await u.save();
+    await audit(req, "password_reset", u.id);
+    res.json({ message: "Şifreniz güncellendi. Yeni şifrenizle giriş yapabilirsiniz." });
+  });
+  /* Hesabım: ad, e-posta ve şifre değiştirme. E-posta ve şifre için mevcut
+     şifre istenir. Personel takma adlı demo hesaplar da aynı kurala uyar. */
+  app.patch("/api/me", auth, async (req, res) => {
+    const u = req.currentUser;
+    const { name, email, currentPassword } = req.body;
+    const changes = {};
+    if (name !== undefined) {
+      if (typeof name !== "string" || !name.trim()) return fail(res, 400, "Adınızı girin");
+      changes.name = name.trim().slice(0, 80);
+    }
+    if (email !== undefined && String(email).trim().toLowerCase() !== u.email) {
+      if (typeof email !== "string" || !/^\S+@\S+\.\S+$/.test(email.trim()))
+        return fail(res, 400, MSG.VAL001);
+      if (typeof currentPassword !== "string" || !(await bcrypt.compare(currentPassword, u.password)))
+        return fail(res, 401, "Mevcut şifreniz hatalı");
+      const normalized = email.trim().toLowerCase();
+      if (await User.exists({ email: normalized, _id: { $ne: u._id } }))
+        return fail(res, 409, MSG.VAL002);
+      changes.email = normalized;
+    }
+    Object.assign(u, changes);
+    try {
+      await u.save();
+    } catch (e) {
+      if (e.code === 11000) return fail(res, 409, MSG.VAL002);
+      throw e;
+    }
+    req.session.user = view(u);
+    res.json(view(u));
+  });
+  app.post("/api/me/password", auth, async (req, res) => {
+    const u = req.currentUser;
+    const { currentPassword, newPassword } = req.body;
+    if (typeof currentPassword !== "string" || !(await bcrypt.compare(currentPassword, u.password)))
+      return fail(res, 401, "Mevcut şifreniz hatalı");
+    if (typeof newPassword !== "string" || newPassword.length < 8 || newPassword.length > 128)
+      return fail(res, 400, "Yeni şifre 8–128 karakter olmalıdır.");
+    u.password = await bcrypt.hash(newPassword, 12);
+    await u.save();
+    await audit(req, "password_change", u.id);
+    res.json({ ok: true });
+  });
+  app.post("/api/auth/:action", async (req, res) => {
+    const { name, email, password, kvkk } = req.body;
+    if (tooMany(req))
       return fail(res, 429, "Çok fazla deneme. 10 dakika sonra tekrar deneyin.");
     // Yalnızca giriş için ayrılmış personel kullanıcı adları ("admin",
     // "woodybambu") istisnadır; üyelikte e-posta ve şifre kuralları aynen geçerlidir.
@@ -283,6 +400,8 @@ export function createApp(uri, { paymentClient } = {}) {
     if (req.params.action === "register") {
       if (typeof name !== "string" || !name.trim())
         return fail(res, 400, "Adınızı girin");
+      if (kvkk !== true && kvkk !== "on")
+        return fail(res, 400, "Üyelik için KVKK aydınlatma metnini onaylayınız.");
       if (await User.exists({ email: normalized }))
         return fail(res, 409, MSG.VAL002);
       try {
@@ -290,6 +409,7 @@ export function createApp(uri, { paymentClient } = {}) {
           name: name.trim().slice(0, 80),
           email: normalized,
           password: await bcrypt.hash(password, 12),
+          kvkkAcceptedAt: new Date(),
         });
       } catch (e) {
         if (e.code === 11000) return fail(res, 409, MSG.VAL002);
@@ -368,7 +488,18 @@ export function createApp(uri, { paymentClient } = {}) {
         $regex: req.query.q.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
         $options: "i",
       };
-    res.json(await Product.find(filter).sort({ createdAt: 1 }));
+    const list = (await Product.find(filter).sort({ createdAt: 1 })).map((p) => p.toJSON());
+    // "Çok sevilen" rozeti ürüne bağlıdır: en çok satılan ürün (ödenmiş
+    // siparişlerdeki adet). Satış yoksa rozet gösterilmez (madde 4).
+    const top = await Order.aggregate([
+      { $match: { status: { $in: ["paid", "demo_paid", "preparing", "shipped", "delivered"] } } },
+      { $unwind: "$items" },
+      { $group: { _id: "$items.id", qty: { $sum: "$items.quantity" } } },
+      { $sort: { qty: -1 } },
+      { $limit: 1 },
+    ]);
+    const popular = top[0]?.qty > 0 ? String(top[0]._id) : null;
+    res.json(list.map((p) => (String(p._id) === popular ? { ...p, popular: true } : p)));
   });
   app.get("/api/products/:id", async (req, res) => {
     if (!isId(req.params.id)) return res.sendStatus(404);
@@ -460,7 +591,7 @@ export function createApp(uri, { paymentClient } = {}) {
   };
   const colorNameFor = (p, hex) => {
     const c = colorOptions(p).find((x) => x.hex === hex);
-    return c ? c.name + (c.pantone && c.name !== c.pantone ? ` (Pantone ${c.pantone})` : "") : undefined;
+    return c ? c.name : undefined;
   };
   const loadCart = async (userId) =>
     (await Cart.findOne({ userId })) ||
@@ -483,7 +614,7 @@ export function createApp(uri, { paymentClient } = {}) {
               name: p.name,
               price: p.price,
               stock: p.stock,
-              image: p.image,
+              image: p.image || p.images?.[0] || "",
               color: i.color,
               colorName: colorNameFor(p, i.color),
               isActive: p.status === "published",
@@ -504,14 +635,34 @@ export function createApp(uri, { paymentClient } = {}) {
   };
   const checkLine = (p, quantity) => {
     if (!p || p.status !== "published" || p.stock < 1) return MSG.VAL004;
-    if (!Number.isInteger(quantity) || quantity < 1 || quantity > p.stock)
-      return MSG.VAL003;
+    if (!Number.isInteger(quantity) || quantity < 1) return MSG.VAL003;
+    // VAL-003: müşteriye kaç adet alabileceği açıkça söylenir.
+    if (quantity > p.stock) return MSG.stockLimit(p.stock);
     return null;
+  };
+  const isStockError = (err) => err === MSG.VAL003 || err.startsWith("Bu üründen en fazla");
+  /* Aynı üyenin sepet istekleri sırayla işlenir: art arda hızlı "+"
+     tıklamaları birbirinin üzerine yazıp kaybolmaz (oku-değiştir-yaz yarışı). */
+  const cartQueues = new Map();
+  const cartLock = (req, res, next) => {
+    const key = String(req.currentUser._id);
+    const prev = cartQueues.get(key) || Promise.resolve();
+    let release;
+    const mine = new Promise((r) => (release = r));
+    const chain = prev.then(() => mine);
+    cartQueues.set(key, chain);
+    const done = () => {
+      release();
+      if (cartQueues.get(key) === chain) cartQueues.delete(key);
+    };
+    res.once("finish", done);
+    res.once("close", done);
+    prev.then(() => next());
   };
   app.get("/api/cart", auth, roles(...BUYERS), async (req, res) =>
     res.json(await cartView(await loadCart(req.currentUser._id), req.query.coupon)),
   );
-  app.post("/api/cart/items", auth, roles(...BUYERS), async (req, res) => {
+  app.post("/api/cart/items", auth, roles(...BUYERS), cartLock, async (req, res) => {
     const { productId } = req.body;
     const add = req.body.quantity === undefined ? 1 : req.body.quantity;
     if (!isId(productId)) return fail(res, 400, MSG.VAL004);
@@ -521,7 +672,7 @@ export function createApp(uri, { paymentClient } = {}) {
     const line = cart.items.find((i) => i.productId.equals(productId));
     const next = (line?.quantity || 0) + add;
     const err = checkLine(p, next);
-    if (err) return fail(res, 409, err);
+    if (err) return fail(res, 409, err, isStockError(err) ? { stock: p.stock, inCart: line?.quantity || 0 } : {});
     const color = colorFor(p, req.body.color);
     if (color === false) return fail(res, 400, "Geçersiz renk seçimi");
     if (line) {
@@ -530,12 +681,13 @@ export function createApp(uri, { paymentClient } = {}) {
     } else cart.items.push({ productId, quantity: next, color: color || undefined });
     await cart.save();
     await trackEvent(req, "add_to_cart", { productId });
-    res.json(await cartView(cart));
+    res.json(await cartView(cart, req.query.coupon));
   });
   app.patch(
     "/api/cart/items/:productId",
     auth,
     roles(...BUYERS),
+    cartLock,
     async (req, res) => {
       const cart = await loadCart(req.currentUser._id);
       const line = cart.items.find(
@@ -546,16 +698,17 @@ export function createApp(uri, { paymentClient } = {}) {
         await Product.findById(req.params.productId),
         req.body.quantity,
       );
-      if (err) return fail(res, err === MSG.VAL003 ? 400 : 409, err);
+      if (err) return fail(res, isStockError(err) ? 400 : 409, err);
       line.quantity = req.body.quantity;
       await cart.save();
-      res.json(await cartView(cart));
+      res.json(await cartView(cart, req.query.coupon));
     },
   );
   app.delete(
     "/api/cart/items/:productId",
     auth,
     roles(...BUYERS),
+    cartLock,
     async (req, res) => {
       const cart = await loadCart(req.currentUser._id);
       const before = cart.items.length;
@@ -568,7 +721,7 @@ export function createApp(uri, { paymentClient } = {}) {
           productId: req.params.productId,
         });
       }
-      res.json(await cartView(cart));
+      res.json(await cartView(cart, req.query.coupon));
     },
   );
 
@@ -582,11 +735,14 @@ export function createApp(uri, { paymentClient } = {}) {
       city: pick("city", 40),
       district: pick("district", 40),
       line: pick("line", 300),
+      phone: pick("phone", 20).replace(/[^\d+]/g, ""),
     };
-    return a.fullName && a.city && a.district && a.line.length >= 10 ? a : null;
+    return a.fullName && a.city && a.district && a.line.length >= 10 && validPhone(a.phone) ? a : null;
   };
+  // Türkiye cep/sabit hat: 10 hane (başında 0 veya +90 olabilir).
+  const validPhone = (v) => /^(\+90|0)?[2-5]\d{9}$/.test(v || "");
   const addressText = (a) =>
-    `${a.fullName}, ${a.line}, ${a.district}/${a.city}`;
+    `${a.fullName} (${a.phone}), ${a.line}, ${a.district}/${a.city}`;
   app.get("/api/addresses", auth, (req, res) =>
     res.json(req.currentUser.addresses),
   );
@@ -637,10 +793,12 @@ export function createApp(uri, { paymentClient } = {}) {
       }));
     if (!Array.isArray(items) || !items.length || items.length > 30)
       return fail(res, 400, "Sepetiniz boş");
+    let contact = {};
     if (addressId !== undefined) {
       const a = req.currentUser.addresses.id(addressId);
-      if (!a) return fail(res, 400, MSG.VAL005);
+      if (!a || !validPhone(a.phone)) return fail(res, 400, MSG.VAL005);
       address = addressText(a);
+      contact = { phone: a.phone, city: a.city };
     }
     if (typeof address !== "string" || address.trim().length < 10)
       return fail(res, 400, MSG.VAL005);
@@ -656,7 +814,7 @@ export function createApp(uri, { paymentClient } = {}) {
       if (!p || p.status !== "published" || p.stock < 1)
         return fail(res, 409, MSG.VAL004, { productId: i.id });
       if (p.stock < i.quantity)
-        return fail(res, 409, MSG.VAL003, { productId: i.id });
+        return fail(res, 409, `${p.name}: ${MSG.stockLimit(p.stock)}`, { productId: i.id });
       const color = colorFor(p, i.color);
       if (color === false) return fail(res, 400, "Geçersiz renk seçimi");
       lines.push({
@@ -682,6 +840,7 @@ export function createApp(uri, { paymentClient } = {}) {
       items: lines,
       ...summary,
       address: address.trim().slice(0, 500),
+      ...contact,
       paymentMode: iyzico ? "iyzico" : "demo",
       settingsVersion: s.version,
       analyticsSid:
@@ -1099,6 +1258,7 @@ export function createApp(uri, { paymentClient } = {}) {
         (x) =>
           x &&
           (x.name === undefined || (typeof x.name === "string" && x.name.length <= 30)) &&
+          (x.image === undefined || x.image === "" || validImageRef(x.image)) &&
           typeof x.hex === "string" &&
           /^#[0-9a-fA-F]{6}$/.test(x.hex),
       ) &&
@@ -1126,11 +1286,12 @@ export function createApp(uri, { paymentClient } = {}) {
       !MODEL_URL.test(p.model3dUrl ?? "") ||
       (p.color !== undefined && p.color !== null && !/^#[0-9a-fA-F]{6}$/.test(p.color)) ||
       (p.description !== undefined && p.description !== null && (typeof p.description !== "string" || p.description.length > 1000)) ||
+      (p.material !== undefined && p.material !== null && (typeof p.material !== "string" || p.material.length > 200)) ||
       ![p.widthCm, p.depthCm, p.heightCm].every(validProductSize) ||
       !validColors(p.colors)
     )
       return MSG.VAL013;
-    return null;
+    return unrealisticSize(p);
   };
   const resolveCategory = async (body) => {
     if (isId(body.categoryId)) return Category.findById(body.categoryId);
@@ -1146,6 +1307,7 @@ export function createApp(uri, { paymentClient } = {}) {
     "image",
     "images",
     "description",
+    "material",
     "color",
     "colors",
     "model3dUrl",
@@ -1287,11 +1449,11 @@ export function createApp(uri, { paymentClient } = {}) {
       { status: "published", model3dUrl: "", ...pickProduct(req.body) },
       req.body,
     );
-    const err = productError(data);
-    if (err) return fail(res, 400, err);
-    normalizeColors(data);
     const c = await resolveCategory(req.body);
+    const err = productError({ ...data, category: c?.name });
+    if (err) return fail(res, 400, err);
     if (!c) return fail(res, 400, MSG.VAL013, { field: "categoryId" });
+    normalizeColors(data);
     if (await duplicateName(data.name))
       return fail(res, 400, MSG.VAL013, { field: "name" });
     const p = await Product.create({
@@ -1309,7 +1471,7 @@ export function createApp(uri, { paymentClient } = {}) {
     if (!p) return res.sendStatus(404);
     const before = pickProduct(p.toObject());
     const data = normalizeImages({ ...before, ...pickProduct(req.body) }, req.body, before);
-    const err = productError(data);
+    const err = productError({ ...data, category: p.category });
     if (err) return fail(res, 400, err);
     normalizeColors(data);
     let c = null;
@@ -1755,16 +1917,25 @@ export function createApp(uri, { paymentClient } = {}) {
     const data = `data: ${JSON.stringify({ count: visitors.size })}\n\n`;
     for (const res of visitors) res.write(data);
   };
+  // Render vb. vekil sunucular boşta kalan bağlantıyı keser ve yanıtı
+  // tamponlayabilir: tampon kapatılır, 20 sn'de bir yorum satırı (kalp atışı)
+  // gönderilir, istemci kopunca 5 sn sonra yeniden bağlanır (madde 15).
   app.get("/api/visitors/stream", (req, res) => {
     res.writeHead(200, {
       "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
+      "Cache-Control": "no-cache, no-transform",
       Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
     });
-    res.write(`data: ${JSON.stringify({ count: visitors.size + 1 })}\n\n`);
+    res.flushHeaders?.();
+    res.write(`retry: 5000\n`);
     visitors.add(res);
+    res.write(`data: ${JSON.stringify({ count: visitors.size })}\n\n`);
     broadcast();
+    const beat = setInterval(() => res.write(`: canlı\n\n`), 20000);
+    beat.unref?.();
     req.on("close", () => {
+      clearInterval(beat);
       visitors.delete(res);
       broadcast();
     });
@@ -1822,6 +1993,32 @@ export async function migrate() {
     { image: { $type: "string" }, $or: [{ images: { $exists: false } }, { images: { $size: 0 } }] },
     [{ $set: { images: ["$image"] } }],
   );
+  // Kullanıcı testi (madde 6): tek kanepe "4 kişilik takım" olarak anlatılıyordu.
+  await products.updateMany(
+    { name: "Luna Bahçe Oturma Grubu", description: { $regex: "4 kişilik takım" } },
+    {
+      $set: {
+        name: "Luna Üç Kişilik Bahçe Kanepesi",
+        description: LUNA_DESCRIPTION,
+      },
+    },
+  );
+  // Kullanıcı testi (madde 7): türüne göre gerçekçi olmayan ölçüler türün
+  // varsayılanına çekilir; yönetici panelden düzeltebilir.
+  for (const doc of await products.find({}).toArray()) {
+    const msg = unrealisticSize(doc);
+    const k = kindOf(doc);
+    if (!msg || !k) continue;
+    const r = SIZE_RANGES[k],
+      d = DEFAULT_SIZES[k];
+    const fix = {};
+    for (const [field, key] of [["widthCm", "w"], ["depthCm", "d"], ["heightCm", "h"]]) {
+      const v = doc[field];
+      if (Number.isFinite(v) && (v < r[key][0] || v > r[key][1])) fix[field] = d[key];
+    }
+    await products.updateOne({ _id: doc._id }, { $set: fix });
+    console.log(`Ölçü düzeltildi: ${doc.name}`, fix);
+  }
   // FR-034: ölçüsü olmayan temsili modelli ürünlere türün varsayılan ölçüsü.
   for (const [kind, s] of Object.entries(DEFAULT_SIZES))
     await products.updateMany(
@@ -1829,6 +2026,8 @@ export async function migrate() {
       { $set: { widthCm: s.w, depthCm: s.d, heightCm: s.h } },
     );
 }
+const LUNA_DESCRIPTION =
+  "Bambu iskeletli, üç kişilik bahçe kanepesi. Yumuşak oturma ve sırt minderleri, iki dekoratif kırlentle gelir; açık havada uzun sohbetler için.";
 export async function seed() {
   for (const name of Object.keys(CATEGORY_MODELS))
     if (!(await Category.exists({ name }))) await Category.create({ name }).catch(() => {});
@@ -1836,14 +2035,13 @@ export async function seed() {
   const cat = async (name) => (await Category.findOne({ name }))._id;
   await Product.insertMany([
     {
-      name: "Luna Bahçe Oturma Grubu",
+      name: "Luna Üç Kişilik Bahçe Kanepesi",
       category: "Oturma Grupları",
       categoryId: await cat("Oturma Grupları"),
       price: 24990,
       stock: 12,
       image: "/images/product-sofa.png",
-      description:
-        "Doğal ahşabın sıcaklığı, yumuşak minderlerin konforuyla buluşuyor. 4 kişilik takım, açık havada uzun sohbetler için.",
+      description: LUNA_DESCRIPTION,
       color: "#b79b77",
       model3dUrl: "builtin:sofa",
       widthCm: 200,

@@ -1,5 +1,6 @@
 // API entegrasyon testleri. Test adlarındaki TC-xx kimlikleri SRS 6.
 // bölümündeki fonksiyonel test senaryolarına karşılık gelir.
+import { turkishColorName } from "../src/colorNames.js";
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import request from "supertest";
@@ -91,14 +92,14 @@ test("weak registration rejected", async () => {
 test("registration ignores injected role and creates customer", async () => {
   const r = await user
     .post("/api/auth/register")
-    .send({ name: "User", email: "u@test.dev", password: PASS, role: "admin" })
+    .send({ name: "User", email: "u@test.dev", password: PASS, role: "admin", kvkk: true })
     .expect(200);
   assert.equal(r.body.role, "customer");
 });
 test("TC-03: duplicate e-mail rejected (VAL-002)", async () => {
   const r = await request(app)
     .post("/api/auth/register")
-    .send({ name: "U", email: "U@test.dev", password: PASS })
+    .send({ name: "U", email: "U@test.dev", password: PASS, kvkk: true })
     .expect(409);
   assert.equal(r.body.error, MSG.VAL002);
 });
@@ -113,7 +114,7 @@ test("session identifies current user", async () => {
   assert.equal(r.body.email, "u@test.dev");
   await other
     .post("/api/auth/register")
-    .send({ name: "Other", email: "other@test.dev", password: PASS })
+    .send({ name: "Other", email: "other@test.dev", password: PASS, kvkk: true })
     .expect(200);
 });
 
@@ -162,12 +163,13 @@ test("TC-05: quantity above stock rejected (VAL-003)", async () => {
     .patch("/api/cart/items/" + p.id)
     .send({ quantity: 11 })
     .expect(400);
-  assert.equal(r.body.error, MSG.VAL003);
+  assert.equal(r.body.error, MSG.stockLimit(10));
+  assert.match(r.body.error, /en fazla 10 adet/);
   const o = await user
     .post("/api/orders")
     .send({ items: [{ id: p.id, quantity: 11 }], address: ADDRESS, acceptTerms: true })
     .expect(409);
-  assert.equal(o.body.error, MSG.VAL003);
+  assert.match(o.body.error, /en fazla 10 adet/);
 });
 test("TC-06: BR-003 total = max(0, subtotal − discount) + shipping", () => {
   const s = priceSummary(
@@ -190,6 +192,12 @@ test("TC-06: coupon applied on server when enabled", async () => {
   );
   await admin.put("/api/admin/settings").send({ commerce: { couponEnabled: false } }).expect(200);
 });
+test("rapid concurrent add-to-cart clicks are all counted", async () => {
+  await Promise.all([1, 2, 3, 4, 5].map(() => other.post("/api/cart/items").send({ productId: p.id })));
+  const r = await other.get("/api/cart").expect(200);
+  assert.equal(r.body.items[0].quantity, 5);
+  await other.delete("/api/cart/items/" + p.id).expect(200);
+});
 test("TC-07: removing last line empties cart", async () => {
   const r = await other.post("/api/cart/items").send({ productId: p.id }).expect(200);
   assert.equal(r.body.items.length, 1);
@@ -206,13 +214,19 @@ test("manager cannot use cart or place orders (authorization matrix)", async () 
 test("FR-008: addresses are owner-scoped", async () => {
   const a = await user
     .post("/api/addresses")
-    .send({ title: "Ev", fullName: "Test Kullanıcı", city: "İstanbul", district: "Kadıköy", line: "Moda cad. No: 12 D: 3" })
+    .send({ title: "Ev", fullName: "Test Kullanıcı", city: "İstanbul", district: "Kadıköy", line: "Moda cad. No: 12 D: 3", phone: "0532 123 45 67" })
     .expect(200);
+  assert.equal(a.body.phone, "05321234567");
   await other.patch("/api/addresses/" + a.body._id).send({ city: "Ankara" }).expect(404);
   await other.delete("/api/addresses/" + a.body._id).expect(404);
   assert.equal((await user.get("/api/addresses")).body.length, 1);
   const bad = await user.post("/api/addresses").send({ fullName: "X" }).expect(400);
   assert.equal(bad.body.error, MSG.VAL005);
+  // Telefon zorunlu ve geçerli olmalı.
+  await user
+    .post("/api/addresses")
+    .send({ fullName: "Test", city: "İstanbul", district: "Kadıköy", line: "Moda cad. No: 12 D: 3", phone: "123" })
+    .expect(400);
 });
 
 /* ─── Sipariş ve ödeme ─── */
@@ -757,7 +771,7 @@ test("FR-009: creating or activating a coupon turns the checkout coupon field on
   assert.equal((await guest.get("/api/settings/public")).body.commerce.couponEnabled, true);
   await admin.put("/api/admin/settings").send({ commerce: { couponEnabled: false } }).expect(200);
 });
-test("product colors: unnamed colors get the nearest Pantone TCX name; staff can add several", async () => {
+test("product colors: unnamed colors get a Turkish name (Pantone code kept for staff); staff can add several", async () => {
   const r = await manager
     .post("/api/admin/products")
     .send({
@@ -778,8 +792,8 @@ test("product colors: unnamed colors get the nearest Pantone TCX name; staff can
   assert.deepEqual(
     r.body.colors.map((c) => [c.name, c.hex, c.pantone]),
     [
-      ["Lark", "#b79b77", "16-1324 TCX"],
-      ["Cilantro", "#455147", "19-5621 TCX"],
+      ["Doğal ahşap", "#b79b77", "16-1324 TCX"],
+      [turkishColorName("#455147"), "#455147", "19-5621 TCX"],
       ["Ceviz", "#ae8358", "17-1045 TCX"],
     ],
   );
@@ -795,7 +809,7 @@ test("product colors: unnamed colors get the nearest Pantone TCX name; staff can
   const fallback = (await guest.get("/api/products")).body.find((x) => x._id === p.id);
   assert.ok(Array.isArray(fallback.colorOptions));
   const line = await user.post("/api/cart/items").send({ productId: r.body._id, color: "#455147" }).expect(200);
-  assert.match(line.body.items.find((i) => i.productId === r.body._id).colorName, /Cilantro \(Pantone 19-5621 TCX\)/);
+  assert.doesNotMatch(line.body.items.find((i) => i.productId === r.body._id).colorName, /Pantone|Cilantro/);
   await user.delete("/api/cart/items/" + r.body._id).expect(200);
 });
 test("FR-032: a scene with several products (set) can be saved and read back", async () => {
@@ -822,4 +836,63 @@ test("FR-032: a scene with several products (set) can be saved and read back", a
     .send({ name: "Bozuk", x: 0, y: 0, scale: 1, rotation: 0, pieces: [{ productId: p.id, x: 99, z: 0, scale: 1, rotation: 0 }] })
     .expect(400);
   await user.delete("/api/designs/" + d.body._id).expect(200);
+});
+
+/* ─── Hesap: KVKK onayı, şifremi unuttum, bilgileri değiştirme ─── */
+test("registration requires KVKK consent", async () => {
+  const r = await request(app)
+    .post("/api/auth/register")
+    .send({ name: "K", email: "kvkk@test.dev", password: PASS })
+    .expect(400);
+  assert.match(r.body.error, /KVKK/);
+});
+test("forgot password issues a one-time link that resets the password", async () => {
+  const unknown = await request(app).post("/api/auth/forgot").send({ email: "yok@test.dev" }).expect(200);
+  assert.equal(unknown.body.devLink, undefined);
+  const f = await request(app).post("/api/auth/forgot").send({ email: "other@test.dev" }).expect(200);
+  const token = new URL(f.body.devLink).searchParams.get("reset");
+  await request(app).post("/api/auth/reset").send({ token, password: "kisa" }).expect(400);
+  await request(app).post("/api/auth/reset").send({ token, password: "YeniSifre123" }).expect(200);
+  await request(app).post("/api/auth/reset").send({ token, password: "YeniSifre123" }).expect(400);
+  await request(app).post("/api/auth/login").send({ email: "other@test.dev", password: "YeniSifre123" }).expect(200);
+});
+test("account: name, e-mail and password can be changed with current password", async () => {
+  const a = request.agent(app);
+  await a.post("/api/auth/register").send({ name: "Hesap", email: "hesap@test.dev", password: PASS, kvkk: true }).expect(200);
+  const n = await a.patch("/api/me").send({ name: "Yeni Ad" }).expect(200);
+  assert.equal(n.body.name, "Yeni Ad");
+  await a.patch("/api/me").send({ email: "yeni@test.dev", currentPassword: "yanlis" }).expect(401);
+  await a.patch("/api/me").send({ email: "u@test.dev", currentPassword: PASS }).expect(409);
+  const e = await a.patch("/api/me").send({ email: "yeni@test.dev", currentPassword: PASS }).expect(200);
+  assert.equal(e.body.email, "yeni@test.dev");
+  await a.post("/api/me/password").send({ currentPassword: "yanlis", newPassword: "BaskaSifre1" }).expect(401);
+  await a.post("/api/me/password").send({ currentPassword: PASS, newPassword: "BaskaSifre1" }).expect(200);
+  await request(app).post("/api/auth/login").send({ email: "yeni@test.dev", password: "BaskaSifre1" }).expect(200);
+});
+
+/* ─── Katalog: gerçekçi ölçü, "çok sevilen" rozeti, malzeme ─── */
+test("unrealistic product sizes are rejected with a clear message", async () => {
+  const chairs = await Category.findOne({ name: "Sandalyeler" });
+  const r = await manager
+    .post("/api/admin/products")
+    .send({ name: "Dev sandalye", categoryId: chairs.id, price: 5, stock: 1, image: "/images/product-chair.png", model3dUrl: "builtin:chair", widthCm: 300, depthCm: 60, heightCm: 85 })
+    .expect(400);
+  assert.match(r.body.error, /gerçekçi değil/);
+  // Özel model adresli üründe tür kategoriden çıkarılır.
+  const custom = await manager
+    .post("/api/admin/products")
+    .send({ name: "Dev özel sandalye", categoryId: chairs.id, price: 5, stock: 1, image: "/images/product-chair.png", model3dUrl: "", widthCm: 300, depthCm: 60, heightCm: 85 })
+    .expect(400);
+  assert.match(custom.body.error, /gerçekçi değil/);
+  const ok = await manager
+    .post("/api/admin/products")
+    .send({ name: "Normal sandalye", categoryId: chairs.id, price: 5, stock: 1, image: "/images/product-chair.png", model3dUrl: "builtin:chair", widthCm: 55, depthCm: 58, heightCm: 88, material: "Bambu" })
+    .expect(200);
+  assert.equal(ok.body.material, "Bambu");
+});
+test("'çok sevilen' badge goes to the best-selling product only", async () => {
+  const list = (await guest.get("/api/products")).body;
+  const popular = list.filter((x) => x.popular);
+  assert.ok(popular.length <= 1);
+  if (popular.length) assert.equal(popular[0]._id, p.id);
 });
