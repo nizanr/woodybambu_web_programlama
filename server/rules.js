@@ -3,6 +3,8 @@ export const MSG = {
   VAL001: "Geçerli bir e-posta adresi giriniz.",
   VAL002: "Bu e-posta adresiyle kayıtlı bir hesap bulunmaktadır.",
   VAL003: "Seçilen miktar kullanılabilir stok aralığında olmalıdır.",
+  // VAL-003 müşteriye gösterilen hâli: kaç adet alınabileceği açıkça yazılır.
+  stockLimit: (n) => n > 0 ? `Bu üründen en fazla ${n} adet alabilirsiniz.` : "Bu ürün şu anda stokta yok.",
   VAL004: "Bu ürün şu anda satın alınamıyor.",
   VAL005: "Teslimat adresinizi tamamlayınız.",
   VAL006: "Devam etmek için gerekli metinleri onaylayınız.",
@@ -28,7 +30,7 @@ export const MSG = {
 export const DEFAULT_SETTINGS = {
   commerce: {
     shippingFee: 300, // num_shipping_fee (DEC-02)
-    freeShipThreshold: 15000, // num_free_ship_threshold, 0 → kural kapalı
+    freeShipThreshold: 10000, // num_free_ship_threshold, 0 → kural kapalı
     couponEnabled: false, // chk_coupon_enabled
     pageSize: 8, // num_page_size
     inventoryGate: true, // chk_inventory_gate — kapatılamaz

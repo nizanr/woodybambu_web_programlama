@@ -82,6 +82,7 @@ export default function Studio({
   pickedColors,
   onLoginRequest,
   settings,
+  cartItems = [],
 }) {
   const host = useRef(),
     sceneRef = useRef(null),
@@ -93,6 +94,11 @@ export default function Studio({
   const preview = settings?.preview || { maxPhotoMb: 8, loadTargetSec: 5, saveLayoutEnabled: true };
   const candidates = products.filter((p) => p.model3dUrl && p.isActive !== false);
   const productOf = (id) => products.find((p) => p._id === id);
+  // Sepette zaten olan adet: stok sınırı sahne + sepet toplamına göre (madde 36, 37).
+  const inCart = (id) => cartItems.filter((i) => i.productId === id).reduce((t, i) => t + i.quantity, 0);
+  const sceneCount = (id, list = pieces) => list.filter((x) => x.productId === id).length;
+  const roomFor = (p) => Math.max(0, (p?.stock || 0) - inCart(p?._id));
+  const touch = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
   const optionsOf = (p) =>
     p?.colorOptions?.length ? p.colorOptions : p?.color ? [{ hex: p.color.toLowerCase(), name: p.color }] : [];
   const defaultColor = (p) => pickedColors?.[p._id] || optionsOf(p)[0]?.hex || "";
@@ -519,9 +525,14 @@ export default function Studio({
   };
 
   /* Sahneye ürün ekleme / çıkarma / değiştirme. */
+  const stockNote = (p) =>
+    inCart(p._id)
+      ? `${p.name}: sepetinizde ${inCart(p._id)} adet var, stokta toplam ${p.stock} adet. En fazla ${roomFor(p)} adet daha ekleyebilirsiniz.`
+      : `${p.name}: bu üründen en fazla ${p.stock} adet alabilirsiniz.`;
   const addPiece = (p) => {
     if (!p) return;
     if (pieces.length >= 12) return notify("Sahneye en fazla 12 ürün ekleyebilirsiniz.");
+    if (sceneCount(p._id) >= roomFor(p)) return notify(stockNote(p));
     const n = pieces.length;
     const pc = makePiece(p, { x: clamp(((n % 3) - 1) * 1.6, -20, 20), z: 0.8 + Math.floor(n / 3) * 0.8 });
     setPieces([...pieces, pc]);
@@ -550,6 +561,8 @@ export default function Studio({
   const rowTarget = (r) => (r.keys.length > 1 ? "g:" + r.keys.join(",") : r.keys[0]);
   const addOne = (r) => {
     if (pieces.length >= 12) return notify("Sahneye en fazla 12 ürün ekleyebilirsiniz.");
+    const rp = productOf(r.productId);
+    if (rp && sceneCount(rp._id) >= roomFor(rp)) return notify(stockNote(rp));
     const last = pieces.find((p) => p.key === r.keys[r.keys.length - 1]);
     const real = sizeOf(productOf(last.productId));
     const step = ((real ? real.w : 60) / 100) * UNIT * last.scale + 0.15;
@@ -703,7 +716,7 @@ export default function Studio({
   }
   const total = lines.reduce((t, l) => t + l.product.price * l.quantity, 0);
   const needOf = (id) => lines.filter((l) => l.product._id === id).reduce((t, l) => t + l.quantity, 0);
-  const shortage = lines.filter((l) => needOf(l.product._id) > l.product.stock);
+  const shortage = lines.filter((l) => needOf(l.product._id) > roomFor(l.product));
   const buyAll = async () => {
     setBusy(true);
     let ok = 0;
@@ -748,7 +761,7 @@ export default function Studio({
             className="scene"
             tabIndex={0}
             aria-label="Önizleme alanı. Ok tuşlarıyla seçili mobilyayı, T ile ürünler arasında geçiş yapabilirsiniz."
-            style={bgUrl ? { backgroundImage: `url(${bgUrl})` } : { background: "#dfe9ec" }}
+            style={bgUrl ? undefined : { background: "#dfe9ec" }}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerEnd}
@@ -762,6 +775,7 @@ export default function Studio({
               if (f) usePhotoFile(f);
             }}
           >
+            {bgUrl && <img className="scene-bg" src={bgUrl} alt="" draggable="false" />}
             <div ref={host} className="canvas-host" />
             {status === "loading" && <span className="scene-status">3D model yükleniyor…</span>}
             {status === "unavailable" && <span className="scene-status">{VAL.VAL018}</span>}
@@ -771,9 +785,13 @@ export default function Studio({
               </span>
             )}
             <span className="scene-note">
-              {multi
-                ? "Ürüne dokunup sürükleyin · boş alana dokunup tüm sahneyi taşıyın · iki parmakla büyütün/döndürün · klavye: T ürün seç, oklar, Q/E, +/−, Sil"
-                : "Sürükleyerek taşıyın · iki parmakla büyütün/döndürün · tekerlekle ölçekleyin · klavye: oklar, Q/E, +/−"}
+              {touch
+                ? multi
+                  ? "Ürüne dokunup sürükleyin · boş alanı sürükleyip tüm sahneyi taşıyın · iki parmakla büyütün/döndürün"
+                  : "Parmağınızla sürükleyin · iki parmakla büyütün/döndürün"
+                : multi
+                  ? "Ürünü fareyle sürükleyin · boş alanı sürükleyip tüm sahneyi taşıyın · tekerlekle ölçekleyin · klavye: T ürün seç, oklar, Q/E, +/−, Sil"
+                  : "Fareyle sürükleyerek taşıyın · tekerlekle ölçekleyin · klavye: oklar, Q/E, +/−"}
             </span>
           </div>
           <aside>
@@ -840,7 +858,8 @@ export default function Studio({
                       <b>× {r.keys.length}</b>
                       <button
                         className="icon"
-                        disabled={pieces.length >= 12}
+                        disabled={pieces.length >= 12 || (p && sceneCount(p._id) >= roomFor(p))}
+                        title={p && sceneCount(p._id) >= roomFor(p) ? stockNote(p) : undefined}
                         aria-label={(p?.name || "Ürün") + " bir adet artır"}
                         onClick={() => addOne(r)}
                       >
@@ -940,7 +959,16 @@ export default function Studio({
             </div>
             <label className="upload">
               ↥ {photo ? "Fotoğrafı değiştir" : "Bahçe fotoğrafı yükle"}
-              <input ref={fileRef} type="file" accept="image/jpeg,image/png" onChange={upload} />
+              {/* Tarayıcının İngilizce "Choose File" düğmesi gizlenir; etiketin tamamı tıklanır (madde 24). */}
+              <input
+                ref={fileRef}
+                className="visually-hidden"
+                type="file"
+                accept="image/jpeg,image/png"
+                aria-label="Bahçe fotoğrafı seç (JPEG veya PNG)"
+                onChange={upload}
+              />
+              <span className="upload-name">{photo?.file?.name || "Dosya seçilmedi"}</span>
             </label>
             <small>JPEG veya PNG · en fazla {preview.maxPhotoMb} MB · fotoğrafı görüntünün üzerine de sürükleyebilirsiniz</small>
             {canSave && (
@@ -985,17 +1013,21 @@ export default function Studio({
             </p>
             {shortage.length > 0 && !single && (
               <small className="warn">
-                Stok yetersiz: {[...new Set(shortage.map((l) => l.product.name))].join(", ")}
+                {[...new Map(shortage.map((l) => [l.product._id, l.product])).values()].map(stockNote).join(" ")}
               </small>
+            )}
+            {single && inCart(single._id) > 0 && (
+              <small className="muted">Sepetinizde bu üründen {inCart(single._id)} adet var.</small>
             )}
             {canBuy &&
               (single ? (
                 <button
                   className="primary"
-                  disabled={!single.stock || busy}
+                  disabled={!roomFor(single) || busy}
+                  title={single.stock && !roomFor(single) ? stockNote(single) : undefined}
                   onClick={() => onAddToCart(single, { color: pieces[0].color })}
                 >
-                  {single.stock ? "Satın al · Sepete ekle" : VAL.VAL004}
+                  {!single.stock ? VAL.VAL004 : roomFor(single) ? "Satın al · Sepete ekle" : "Stoktaki adetlerin hepsi sepetinizde"}
                 </button>
               ) : (
                 <button className="primary" disabled={busy || shortage.length > 0} onClick={buyAll}>

@@ -5,8 +5,11 @@
 
 export const BALCONY_MIN_CM = 50;
 export const BALCONY_MAX_CM = 2000;
-// En az bir kenarda insanın rahat geçebileceği yürüme payı.
+// Kapı/duvar tarafı boyunca, balkonun tüm eninde insanın rahat
+// geçebileceği yürüme payı. Bu şerit hiçbir öneride 60 cm'nin altına inmez.
 export const WALKWAY_CM = 60;
+// Mobilyanın iki yanında oturup kalkmak ve temizlik için en az bu kadar boşluk.
+export const SIDE_CLEARANCE_CM = 10;
 
 /* Ölçüsü girilmemiş ürünler için türe göre varsayılan ölçüler (en × derinlik × yükseklik). */
 export const DEFAULT_SIZES = {
@@ -42,24 +45,52 @@ export const validBalcony = (width, depth) =>
     (v) => Number.isInteger(v) && v >= BALCONY_MIN_CM && v <= BALCONY_MAX_CM,
   );
 
+/* Türe göre gerçekçi ölçü aralıkları (cm). Yönetici formu bu aralığın
+   dışındaki ölçüyü kabul etmez; eski kayıtlarda aralık dışı ölçü türün
+   varsayılanına çekilir (migrate). */
+export const SIZE_RANGES = {
+  chair: { w: [40, 75], d: [40, 80], h: [70, 110] },
+  sofa: { w: [120, 260], d: [65, 110], h: [60, 100] },
+  table: { w: [50, 260], d: [50, 130], h: [40, 80] },
+  lounger: { w: [55, 95], d: [150, 215], h: [25, 110] },
+};
+const KIND_NAMES = { chair: "sandalye", sofa: "kanepe", table: "masa", lounger: "şezlong" };
+/** Aralık dışı ölçü varsa açıklayıcı mesaj, yoksa null. Boş ölçü serbesttir. */
+export function unrealisticSize(p) {
+  const k = kindOf(p),
+    r = k && SIZE_RANGES[k];
+  if (!r) return null;
+  const bad = [
+    ["w", p.widthCm, "en"],
+    ["d", p.depthCm, "derinlik"],
+    ["h", p.heightCm, "yükseklik"],
+  ].filter(([key, v]) => Number.isFinite(v) && (v < r[key][0] || v > r[key][1]));
+  if (!bad.length) return null;
+  return (
+    `Ölçüler bu ${KIND_NAMES[k]} için gerçekçi değil: ` +
+    bad.map(([key, , label]) => `${label} ${r[key][0]}–${r[key][1]} cm olmalı`).join(", ") +
+    "."
+  );
+}
+
 /* Ürün ölçüsü doğrulaması (yönetici formu): boş bırakılabilir, girilirse 10–1000 cm tam sayı. */
 export const validProductSize = (v) =>
   v === undefined || v === null || (Number.isInteger(v) && v >= 10 && v <= 1000);
 
 /* Bir kaplama alanını (fw × fd) balkona yerleştirir. Mobilya korkuluk tarafına
-   dayanır; yürüme payı ya duvar tarafında (derinlikten) ya da yanda (enden)
-   kalır. Gerekirse 90° döndürülür. Sığmazsa null. */
-export function place(fw, fd, W, D, walkway = WALKWAY_CM) {
+   dayanır, ortalanır; kapı/duvar tarafında balkonun tüm eni boyunca en az
+   WALKWAY_CM geçiş şeridi, iki yanda en az SIDE_CLEARANCE_CM boşluk kalır.
+   Önce düz, sığmazsa 90° döndürülmüş hâli denenir. Sığmazsa null.
+   (Kullanıcı testi: 300×120 balkonda masanın önünde 30 cm kalıyordu; yanda
+   geçiş bırakan yerleşim kaldırıldı.) */
+export function place(fw, fd, W, D, walkway = WALKWAY_CM, side = SIDE_CLEARANCE_CM) {
   const tries = [
     { w: fw, d: fd, rotated: false },
     { w: fd, d: fw, rotated: true },
   ];
-  for (const t of tries) {
-    if (t.w <= W && t.d + walkway <= D)
+  for (const t of tries)
+    if (t.w + 2 * side <= W && t.d + walkway <= D)
       return { ...t, x: (W - t.w) / 2, y: D - t.d, walkway: "wall" };
-    if (t.w + walkway <= W && t.d <= D)
-      return { ...t, x: W - t.w, y: D - t.d, walkway: "side" };
-  }
   return null;
 }
 
@@ -202,6 +233,7 @@ export function recommend(products, width, depth) {
   return {
     balcony: { width, depth },
     walkwayCm: WALKWAY_CM,
+    sideClearanceCm: SIDE_CLEARANCE_CM,
     items,
     // Aynı türden takımın yalnızca alanı en iyi kullanan hâli gösterilir.
     sets: sets.filter((s, i) => sets.findIndex((x) => x.title === s.title) === i).slice(0, 6),

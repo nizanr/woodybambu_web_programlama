@@ -516,7 +516,7 @@ footer {
 }
 .footer-top {
   display: grid;
-  grid-template-columns: 1.4fr 1fr 1fr 1.3fr;
+  grid-template-columns: 1.4fr 1fr 1fr 1fr 1.3fr;
   gap: 25px;
 }
 .footer-top p {
@@ -530,6 +530,14 @@ footer {
   margin-bottom: 20px;
   font-weight: 500;
 }
+.footer-top a:not(.brand) {
+  display: block;
+  font-size: 11px;
+  color: #7c8574;
+  margin: 12px 0;
+  text-decoration: none;
+}
+.footer-top a:not(.brand):hover { text-decoration: underline; }
 .footer-top button {
   display: block;
   font-size: 11px;
@@ -2151,3 +2159,55 @@ label.check input {
 .model-preview { position: relative; width: 100%; max-width: 520px; min-height: 260px; border-radius: 8px; background: radial-gradient(circle at 50% 40%, #fff, #e8eadf); overflow: hidden; }
 .model-preview > small { position: absolute; inset: auto 0 12px; text-align: center; }
 .model-preview canvas { display: block; touch-action: none; }
+
+/* ─── Sepet satırı: görsel, renk, birim fiyat, adet, satır toplamı ─── */
+.cart-item { align-items: flex-start; }
+.cart-item .cart-line { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cart-item .line-total { margin-left: auto; white-space: nowrap; font-size: 13px; }
+.cart-color { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #5b6358; }
+.cart-color i { width: 12px; height: 12px; border-radius: 50%; border: 1px solid #d3d6cb; display: inline-block; }
+.quantity button:disabled { opacity: 0.35; cursor: not-allowed; }
+.summary .ship-hint { grid-column: 1 / -1; font-size: 11px; color: #71806c; text-align: right; }
+label.check a { color: inherit; text-decoration: underline; }
+.address-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+.address-fields .wide { grid-column: 1 / -1; }
+@media (max-width: 520px) { .address-fields { grid-template-columns: 1fr; } }
+.profile-form form + form { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+
+/* ─── Bilgi sayfaları (iletişim, iade, KVKK, sözleşmeler, SSS) ─── */
+.info-page { max-width: 760px; margin: 0 auto; padding: 60px 6% 70px; }
+.info-page h1 { font-size: 36px; font-weight: 500; letter-spacing: -1px; margin-bottom: 24px; }
+.info-body h3 { font-size: 15px; margin: 22px 0 6px; }
+.info-body p, .info-body li { font-size: 14px; line-height: 1.7; color: #4b5348; }
+.info-body ol { padding-left: 20px; }
+.info-links { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 32px 0 20px; font-size: 13px; }
+.info-links a { color: var(--green); }
+
+/* ─── Katalog düzeltmeleri ─── */
+.ann-lead { font-style: normal; }
+.product-image { background: #f0ede6; }
+.hero-bottom .visitor-counter { animation: none; letter-spacing: 0; }
+.specs { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 13px; margin: 14px 0; }
+.specs dt { color: #71806c; }
+.specs dd { margin: 0; }
+.ship-line { font-size: 12px; margin: 4px 0 12px; }
+.product-link { display: inline-block; margin-top: 12px; font-size: 12px; }
+.swatches:not(.large) .swatch-name { max-width: none; white-space: normal; overflow: visible; }
+.empty .text-btn { margin-left: 6px; }
+@media (max-width: 760px) {
+  .navbar .search-icon { display: inline-flex; }
+  .announcement span { display: inline; }
+  .announcement { height: auto; min-height: 30px; padding: 6px 4%; text-align: center; line-height: 1.5; }
+  .announcement .ann-lead { display: none; }
+  .hero-bottom { flex-wrap: wrap; gap: 10px; }
+}
+.detail-image { height: 300px; object-fit: contain; background: #f0ede6; }
+@media (max-width: 760px) { .detail-image { height: 240px; } }
+
+/* ─── Stüdyo düzeltmeleri ─── */
+.scene-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; user-select: none; }
+.visually-hidden { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.studio aside .upload, .upload { position: relative; display: flex; flex-direction: column; gap: 4px; align-items: center; font-weight: 600; }
+.upload:focus-within { outline: 2px solid var(--green); outline-offset: 2px; }
+.upload .upload-name { display: block; font-size: 10px; font-weight: 400; color: #858d7d; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-walk { fill: #6f7a66; font-weight: 500; }
