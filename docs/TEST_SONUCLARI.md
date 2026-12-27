@@ -2,6 +2,8 @@
 
 Son otomatik yürütme: 03.11.2026 (SRS eklemelerinden sonra). Test adlarındaki `TC-xx` kimlikleri SRS 6. bölümdeki senaryolardır.
 
+**27.12.2026, Grup 11 raporu düzeltmeleri:** `api` 65, `grup11` 29, `balcony` 6, `bootstrap` 9, `iyzico-unit` 4, `media-unit` 5, `media` 3 test (toplam 121) ve tarayıcıda `browser.spec` 3, `grup11.spec` 16 test geçti. Test dosyaları gerçek MongoDB 7 ile tek tek çalıştırıldı. 7 parçalı takımın (WB-22) 3D yükleme süresi, 400 ms gecikmeli yavaş ağ benzetiminde 2,5 sn'den 0,5 sn'ye indi. Canlı iyzico sandbox yeniden denenmedi. Aşağıdaki sayılar 03.11.2026 tarihlidir.
+
 - API entegrasyonu (`npm test`): 55 API + 6 ilk admin kurulum testi, toplam **61 test geçti**. Bellek içi MongoDB kullanıldı.
   - Kapsanan SRS senaryoları: TC-01…TC-28, TC-30, TC-31 API düzeyinde; ayrıca VAL-001/002/005/006/009/010/013/015, FR-008/016/018/025/026, BR-T02 ve rol geçişi (migrate) testleri.
   - iyzico adaptörü taklit sağlayıcıyla denetlendi: başarısız ödeme (VAL-007), taklit dönüş adresi, tutar uyuşmazlığı (VAL-008), tekrarlı callback, başarılı ödeme ve başlatma hatası. Canlı sandbox servisi çağrılmadı.

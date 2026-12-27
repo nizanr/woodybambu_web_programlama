@@ -23,13 +23,13 @@ Eski kayıtlar sunucu açılışında bir kez dönüştürülür: `user→custom
 | FR-002 | `?q=` / `?category=` filtreleri; arayüzde boş durum mesajı | TC-01 |
 | FR-003 | `GET /api/products/:id`: taslak 404, pasif ürün görünür ama `isActive:false` | TC-02 |
 | FR-004 | Kayıt/giriş, bcrypt özeti, benzersiz e-posta | TC-03, VAL-001 |
-| FR-005 | `POST /api/cart/items` sunucuda stok/durum kontrolü | TC-04 |
-| FR-006 | `PATCH /api/cart/items/:id`, ara/genel toplam yeniden hesaplanır | TC-05 |
-| FR-007 | `DELETE /api/cart/items/:id`; boş sepette ödeme düğmesi pasif | TC-07 |
+| FR-005 | `POST /api/cart/items` sunucuda stok/durum kontrolü; aynı ürünün her rengi ayrı satırdır, stok ortaktır | TC-04, WB-05 |
+| FR-006 | `PATCH /api/cart/items/:id?color=`, ara/genel toplam yeniden hesaplanır | TC-05 |
+| FR-007 | `DELETE /api/cart/items/:id?color=`; boş sepette ödeme düğmesi pasif | TC-07 |
 | FR-008 | `/api/addresses` (yalnızca sahibine) ve “Adreslerim” | FR-008 testi |
 | FR-009 | Stok 0 → sepete ekle pasif; boş sepet → ödeme pasif; kupon kapalı → kod alanı gizli | tarayıcı testi |
 | FR-010 | Sepet özeti: ara toplam, indirim, kargo, genel toplam (sunucu `priceSummary`) | TC-06, BR-002 testi |
-| FR-011 | `POST /api/orders`: adres, sözleşme, stok, tutar sunucuda; iyzico başlatma | TC-21, TC-11 |
+| FR-011 | `POST /api/orders`: adres, sözleşme, stok, tutar sunucuda; `cartSignature` ile fiyat/içerik değişikliği 409; iyzico başlatma | TC-21, TC-11 |
 | FR-012 | `finalizeOrder`: iyzico `retrieve` + tutar eşleşmesi olmadan “Ödendi” yok; callback de sorgular | TC-09, TC-11 |
 | FR-013 | Sipariş sahiplenme (`pending→processing`) + `payments.providerRef` benzersiz | TC-10 |
 | FR-014 | `GET /api/orders`, `GET /api/orders/:id` sahibine; yönetici tümünü | TC-08 |
@@ -51,7 +51,7 @@ Eski kayıtlar sunucu açılışında bir kez dönüştürülür: `user→custom
 | FR-029 | Fare sürükleme, tekerlek ölçek, dokunmatik tek parmak taşıma, iki parmak ölçek/döndürme, ok tuşları | TC-25 |
 | FR-030 | Stüdyoda ürün seçici; fotoğraf korunur | tarayıcı testi |
 | FR-031 | Stüdyoda “Satın al · Sepete ekle” → FR-005 | TC-27 |
-| FR-032 | `/api/designs` kaydet/listele/aç/sil, yalnızca sahibine | TC-28 |
+| FR-032 | `/api/designs` kaydet/listele/aç/güncelle/sil, yalnızca sahibine | TC-28 |
 | FR-033 | Fotoğraf yalnızca istenirse `DesignPhoto`'ya; olay/log/rapora girmez | TC-30 |
 | FR-034 | `GET /api/recommend?width&depth` (`server/balcony.js`); anasayfada “Balkonuna ne sığar?” bölümü (`src/Balcony.jsx`), kuşbakışı plan, “Bahçede Gör” bağlantısı | TC-32, `tests/balcony.test.js` |
 
@@ -131,8 +131,8 @@ Ekip kararıyla 3D önizleme ziyaretçilere de açıldı; yerleşimi kaydetme ve
 | ----- | ---------- |
 | DEC-01 | Misafir ödeme yok; sepet ve sipariş için üyelik gerekir |
 | DEC-02 | Kargo 300 TL, 15.000 TL üzeri ücretsiz, kupon kapalı — Ayarlar ekranından değiştirilebilir |
-| DEC-03 | Üye yalnızca ödenmemiş demo siparişini iptal edebilir; iade akışı yok |
+| DEC-03 | Üye ödenmemiş siparişini iptal edebilir (iyzico'da önce ödeme sorgulanır). Teslimden sonra 14 gün içinde “Siparişlerim”den iade talebi açar; iadeyi ve stoğa eklemeyi yönetici onaylar, para iadesi iyzico panelinden yapılır |
 | DEC-04 | Ham olay saklama 180 gün, açık rıza bandı |
-| DEC-06 | Bildirimler sistem içi; e-posta sağlayıcısı seçilmedi |
+| DEC-06 | Bildirimler sistem içi; şifre sıfırlama e-postası Resend ile (`RESEND_API_KEY`), anahtar yoksa gönderilmez |
 | DEC-07 | Fotoğraf yalnızca üye “hesabıma kaydet” derse MongoDB'de, yerleşimle birlikte silinir |
 | DEC-08 | Fotoğraf üst sınırı 8 MB; 3D model `.glb` / `.gltf` (HTTPS) veya temsili yerleşik model |
