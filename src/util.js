@@ -5,15 +5,28 @@ export const money = (n) =>
     minimumFractionDigits: Number.isInteger(n) ? 0 : 2,
     maximumFractionDigits: 2,
   }).format(n || 0);
+/* Oturum süresi dolunca sayfaya haber verir (App dinler). */
+export const SESSION_ENDED = "wb:session-ended";
 export async function api(url, opts) {
-  const r = await fetch(url, {
-    headers: { "Content-Type": "application/json" },
-    ...opts,
-  });
+  let r;
+  try {
+    r = await fetch(url, {
+      headers: { "Content-Type": "application/json" },
+      ...opts,
+    });
+  } catch {
+    throw Object.assign(
+      Error("Bağlantı kurulamadı. İnternet bağlantınızı kontrol edip tekrar deneyin."),
+      { code: "network" },
+    );
+  }
   const data = await r
     .json()
-    .catch(() => ({ error: "Sunucu yanıtı alınamadı" }));
-  if (!r.ok) throw Error(data.error || "İşlem başarısız");
+    .catch(() => ({ error: "Sunucu yanıtı alınamadı. Birazdan tekrar deneyin." }));
+  if (!r.ok) {
+    if (r.status === 401 && data.code === "auth") window.dispatchEvent(new Event(SESSION_ENDED));
+    throw Object.assign(Error(data.error || "İşlem başarısız"), { status: r.status, code: data.code, data });
+  }
   return data;
 }
 export const ROLE_LABELS = {
@@ -33,6 +46,15 @@ export const STATUS_LABELS = {
   cancelled: "İptal edildi",
   stock_conflict: "Stok sorunu — iade gerekli",
 };
+/* Ödemesi başarısız olan sipariş "bekliyor" görünmez. */
+export const orderStatusLabel = (o) =>
+  o.status === "pending" && o.paymentStatus === "failed"
+    ? "Ödeme başarısız"
+    : STATUS_LABELS[o.status] || o.status;
+/* Ürün kartı ve ürün penceresi aynı stok yazısını gösterir. */
+const FEW_LEFT = 3;
+export const stockText = (stock) =>
+  !stock ? "Tükendi" : stock <= FEW_LEFT ? `Son ${stock} ürün` : "Stokta";
 export const NEXT_STATUS = {
   paid: "preparing",
   demo_paid: "preparing",

@@ -4,14 +4,21 @@ import {
   api,
   money,
   ROLE_LABELS,
-  STATUS_LABELS,
+  SESSION_ENDED,
   VAL,
   istanbulDate,
+  stockText,
 } from "./util.js";
 const Studio = lazy(() => import("./Studio"));
 const Admin = lazy(() => import("./Admin"));
 import Balcony from "./Balcony.jsx";
-import { InfoPage, INFO_PAGES, infoHref } from "./Info.jsx";
+import { InfoPage, NotFound, INFO_PAGES, infoHref } from "./Info.jsx";
+import { AuthForm, ForgotForm, ResetForm } from "./Auth.jsx";
+import { AddressForm } from "./Address.jsx";
+import { CartPanel, lineKey, roomOf } from "./CartPanel.jsx";
+import { OrdersPanel } from "./OrdersPanel.jsx";
+import { ColorImage, Gallery } from "./ProductImage.jsx";
+import { matchesSearch, materialOf } from "./search.js";
 import "@fontsource-variable/dm-sans";
 import "@fontsource-variable/manrope";
 import "./style.css";
@@ -115,17 +122,55 @@ function useVisitorCount() {
   return count;
 }
 
+/* Adres çubuğu ↔ ekran: bilgi sayfaları ?sayfa=, katalog süzgeçleri
+   ?kategori= &ara= &sirala=. Böylece yenileme, geri tuşu ve paylaşım çalışır. */
+const ABOUT = "hikayemiz";
+const SORTS = ["featured", "low", "high"];
+const readUrl = () => {
+  const q = new URLSearchParams(location.search);
+  const k = q.get("sayfa");
+  const page =
+    location.pathname !== "/"
+      ? "notfound"
+      : k === null
+        ? "home"
+        : k === ABOUT
+          ? "about"
+          : INFO_PAGES[k]
+            ? "info:" + k
+            : "notfound";
+  return {
+    page,
+    category: q.get("kategori") || "Tümü",
+    search: q.get("ara") || "",
+    sort: SORTS.includes(q.get("sirala")) ? q.get("sirala") : "featured",
+  };
+};
+const catalogUrl = ({ category, search, sort }) => {
+  const q = new URLSearchParams();
+  if (category !== "Tümü") q.set("kategori", category);
+  if (search.trim()) q.set("ara", search.trim());
+  if (sort !== "featured") q.set("sirala", sort);
+  return q.size ? "/?" + q : "/";
+};
+/* Açık pencere tarayıcı geçmişinde bir adımdır: telefonda geri tuşu sayfadan
+   çıkmak yerine pencereyi kapatır. */
+const inModalEntry = () => Boolean(history.state?.wbModal);
+const navigate = (url) =>
+  inModalEntry() ? history.replaceState({}, "", url) : history.pushState({}, "", url);
+const PAYMENT_KEY = "wb.payment";
+const EMPTY_CART = { items: [], summary: null };
+
 function App() {
+  const start = useRef(null);
+  start.current ??= readUrl();
   const [products, setProducts] = useState([]),
     // undefined: oturum henüz sorgulanıyor (çıkış yapılmış gibi görünmesin).
     [user, setUser] = useState(undefined),
-    [page, setPage] = useState(() => {
-      const k = new URLSearchParams(location.search).get("sayfa");
-      return k && INFO_PAGES[k] ? "info:" + k : "home";
-    }),
-    [category, setCategory] = useState("Tümü"),
-    [search, setSearch] = useState(""),
-    [sort, setSort] = useState("featured"),
+    [page, setPage] = useState(start.current.page),
+    [category, setCategory] = useState(start.current.category),
+    [search, setSearch] = useState(start.current.search),
+    [sort, setSort] = useState(start.current.sort),
     [modal, setModal] = useState(null),
     [selected, setSelected] = useState(null),
     [studioSet, setStudioSet] = useState(null),
@@ -133,7 +178,7 @@ function App() {
     [toastHiding, setToastHiding] = useState(false),
     [orders, setOrders] = useState([]),
     [payment, setPayment] = useState(null),
-    [busy, setBusy] = useState(false),
+    [paymentResult, setPaymentResult] = useState(null),
     [loadError, setLoadError] = useState(""),
     [productsReady, setProductsReady] = useState(false),
     [resetToken, setResetToken] = useState(""),
@@ -148,7 +193,7 @@ function App() {
     );
     const keydown = (e) => {
       if (e.key === "Escape") {
-        setModal(null);
+        closeRef.current();
         return;
       }
       if (e.key !== "Tab") return;
@@ -178,7 +223,26 @@ function App() {
       previous?.focus();
     };
   }, [modal]);
-  const [cart, setCart] = useState({ items: [], summary: null }),
+  /* Pencere açılınca geçmişe bir adım eklenir, kapanınca geri alınır. */
+  const skipPop = useRef(false);
+  const modalOpen = Boolean(modal);
+  useEffect(() => {
+    if (modalOpen) {
+      if (!inModalEntry()) history.pushState({ wbModal: true }, "", location.href);
+    } else if (inModalEntry()) {
+      skipPop.current = true;
+      history.back();
+    }
+  }, [modalOpen]);
+  const closeRef = useRef(() => {});
+  const [cart, setCart] = useState(EMPTY_CART),
+    [cartError, setCartError] = useState(""),
+    [cartStale, setCartStale] = useState(false),
+    [adding, setAdding] = useState([]),
+    [couponText, setCouponText] = useState(""),
+    [couponError, setCouponError] = useState(""),
+    [loginNotice, setLoginNotice] = useState(""),
+    [allNotifications, setAllNotifications] = useState(false),
     [settings, setSettings] = useState(null),
     [categories, setCategories] = useState([]),
     [consent, setConsent] = useState(undefined),
@@ -192,6 +256,7 @@ function App() {
     [editRequest, setEditRequest] = useState(null),
     [tabRequest, setTabRequest] = useState(null);
   const staffModalShown = useRef(false);
+  const overlayPress = useRef(false);
   const notify = (s) => { setToastHiding(false); setToast(s); };
   const isBuyer = user?.role === "customer";
   const isStaff = ["manager", "admin"].includes(user?.role);
@@ -217,11 +282,32 @@ function App() {
   const previewOn = settings?.preview.enabled !== false;
   const refreshProducts = () =>
     api("/api/products").then(setProducts).catch(() => {});
+  const loadProducts = () =>
+    api("/api/products")
+      .then((p) => {
+        setProducts(p);
+        setProductsReady(true);
+        setLoadError("");
+        return p;
+      })
+      .catch((e) => {
+        setLoadError("Ürünler yüklenemedi. " + e.message);
+      });
+  const cartQuery = (params = {}, code = coupon) => {
+    const q = new URLSearchParams(params);
+    if (code) q.set("coupon", code);
+    return q.size ? "?" + q : "";
+  };
   const loadCart = async (code = coupon) => {
-    if (!isBuyer) return setCart({ items: [], summary: null });
+    if (!isBuyer) return;
+    setCartError("");
     try {
-      setCart(await api("/api/cart" + (code ? "?coupon=" + encodeURIComponent(code) : "")));
-    } catch {}
+      const next = await api("/api/cart" + cartQuery({}, code));
+      setCart(next);
+      return next;
+    } catch (e) {
+      setCartError(e.message);
+    }
   };
   const loadAddresses = () =>
     api("/api/addresses")
@@ -235,16 +321,51 @@ function App() {
   const loadNotifications = () =>
     api("/api/notifications").then(setNotifications).catch(() => {});
   useEffect(() => {
-    if (!user) {
-      setCart({ items: [], summary: null });
-      setAddresses([]);
-      setNotifications([]);
-      return;
+    // Önceki üyenin sepeti, kodu ve adresleri yeni oturuma taşınmaz.
+    setCart(EMPTY_CART);
+    setCartError("");
+    setCoupon("");
+    setCouponText("");
+    setCouponError("");
+    setAddresses([]);
+    setAddressChoice("new");
+    setNotifications([]);
+    setAllNotifications(false);
+    setOrders([]);
+    if (!user) return;
+    if (user.role === "customer") {
+      const wish = pendingAdd.current;
+      pendingAdd.current = null;
+      // Girişten önce "Sepete ekle" denmişse ürün seçilen rengiyle eklenir.
+      if (wish) addToCart(wish.p, { color: wish.color }).then((ok) => ok || loadCart(""));
+      else loadCart("");
     }
-    loadCart();
     loadAddresses();
     loadNotifications();
   }, [user?.id]);
+  // Başka sekmede değişen sepet eski hâliyle onaylanmasın.
+  useEffect(() => {
+    if (modal === "cart" && user) loadCart();
+    if (modal === "account" && user) loadNotifications();
+  }, [modal]);
+  /* Sunucu oturumu geçersiz sayarsa sayfa giriş yapılmış görünmeye devam etmez. */
+  const userRef = useRef();
+  userRef.current = user;
+  const modalRef = useRef();
+  modalRef.current = modal;
+  useEffect(() => {
+    const onEnd = () => {
+      if (!userRef.current) return;
+      userRef.current = null;
+      setUser(null);
+      setPage((p) => (p === "admin" ? "home" : p));
+      setAfterLogin(["cart", "account"].includes(modalRef.current) ? modalRef.current : null);
+      setLoginNotice("Oturumunuz sona erdi. Devam etmek için yeniden giriş yapın.");
+      setModal("login");
+    };
+    window.addEventListener(SESSION_ENDED, onEnd);
+    return () => window.removeEventListener(SESSION_ENDED, onEnd);
+  }, []);
   useEffect(() => {
     setVisible(settings?.commerce.pageSize || 8);
   }, [category, search, settings]);
@@ -320,7 +441,16 @@ function App() {
     trackView(p);
   };
   /* FR-027: 3D önizleme ziyaretçi dahil herkese açıktır. */
+  const wantStudio = useRef(null);
+  const studioDraft = useRef(null);
   const openStudio = (p, set) => {
+    if (!productsReady && !p) {
+      // Ürün listesi henüz gelmedi: gelince stüdyo kendiliğinden açılır.
+      wantStudio.current = true;
+      notify(loadError || "Ürünler yükleniyor, stüdyo birazdan açılacak…");
+      return;
+    }
+    studioDraft.current = null;
     const target =
       p?.model3dUrl && p.isActive !== false
         ? p
@@ -331,77 +461,175 @@ function App() {
     setSelected(target);
     setModal("studio");
   };
+  useEffect(() => {
+    if (!productsReady || !wantStudio.current) return;
+    wantStudio.current = null;
+    if (!modal) openStudio();
+  }, [productsReady]);
   /* opts: { color, quantity, quiet } — 3D sahnedeki ürünler toplu eklenirken
      kullanılır. Başarılıysa true döner. */
+  const pendingAdd = useRef(null);
+  const colorOf = (p, opts = {}) =>
+    opts.color ?? picked[p._id] ?? p.colorOptions?.[0]?.hex ?? "";
   const add = async (p, opts = {}) => {
     if (!user) {
-      notify(
-        modal === "studio" ? VAL.VAL019 : "Sepete eklemek için giriş yapın veya üye olun.",
-      );
-      if (modal === "studio") setAfterLogin("studio");
+      pendingAdd.current = { p, color: colorOf(p, opts) };
+      setAfterLogin(modal === "detail" ? "detail" : null);
+      setLoginNotice("Giriş yaptığınızda seçtiğiniz ürün sepetinize eklenecek.");
       setModal("login");
       return;
     }
     if (!isBuyer) return notify("Yönetici hesabıyla sipariş verilemez.");
+    return addToCart(p, opts);
+  };
+  const addToCart = async (p, opts = {}) => {
+    const color = colorOf(p, opts);
+    const key = p._id + "|" + color;
+    // Aynı ürünün isteği sürerken ikinci tıklama yeni adet eklemez.
+    if (addingRef.current.has(key)) return false;
+    addingRef.current.add(key);
+    setAdding([...addingRef.current]);
     try {
-      setCart(
-        await api("/api/cart/items" + couponQuery(), {
+      const ok = await queueCart(
+        "/api/cart/items",
+        {
           method: "POST",
           body: JSON.stringify({
             productId: p._id,
             ...(opts.quantity > 1 ? { quantity: opts.quantity } : {}),
-            ...((opts.color ?? picked[p._id]) ? { color: opts.color ?? picked[p._id] } : {}),
+            ...(color ? { color } : {}),
           }),
-        }),
+        },
+        {},
+        p.name,
       );
-      if (!opts.quiet) notify("Ürün sepetinize eklendi");
-      return true;
-    } catch (e) {
-      notify(p.name + ": " + e.message);
-      refreshProducts();
-      return false;
+      if (ok && !opts.quiet) notify("Ürün sepetinize eklendi");
+      if (!ok) refreshProducts();
+      return ok;
+    } finally {
+      addingRef.current.delete(key);
+      setAdding([...addingRef.current]);
     }
   };
+  const addingRef = useRef(new Set());
+  const isAdding = (p) => adding.some((k) => k.startsWith(p._id + "|"));
   /* Sepet adedi: ekran hemen güncellenir (iyimser), istekler sırayla
      gönderilir; art arda hızlı tıklamalar kaybolmaz. Sunucunun son yanıtı
-     (fiyat, kargo, stok) ekrandaki değerin yerine geçer. */
+     (fiyat, kargo, stok) ekrandaki değerin yerine geçer; o ana kadar toplam
+     yerine "hesaplanıyor" yazar. Başarılıysa true döner. */
   const cartQueue = useRef(Promise.resolve());
   const pendingCart = useRef(0);
-  const couponQuery = () => (coupon ? "?coupon=" + encodeURIComponent(coupon) : "");
-  const queueCart = (url, opts) => {
+  const queueCart = (url, opts, params = {}, label = "") => {
     pendingCart.current++;
+    setCartStale(true);
     const run = cartQueue.current.then(async () => {
+      let next,
+        ok = true;
       try {
-        const next = await api(url + couponQuery(), opts);
-        if (pendingCart.current === 1) setCart(next);
+        next = await api(url + cartQuery(params), opts);
       } catch (e) {
-        notify(e.message);
-        await loadCart();
-      } finally {
-        pendingCart.current--;
+        ok = false;
+        notify((label ? label + ": " : "") + e.message);
       }
+      pendingCart.current--;
+      if (pendingCart.current === 0) {
+        if (ok) {
+          setCart(next);
+          setCartError("");
+        } else await loadCart();
+        if (pendingCart.current === 0) setCartStale(false);
+      }
+      return ok;
     });
     cartQueue.current = run;
     return run;
   };
   const stepQuantity = (line, delta) => {
-    const now = cart.items.find((i) => i.productId === line.productId)?.quantity ?? line.quantity;
-    const quantity = now + delta;
+    const now = cart.items.find((i) => lineKey(i) === lineKey(line)) || line;
+    const room = roomOf(cart, now);
+    // Stok adedin altına indiyse "−" doğrudan alınabilecek adede götürür.
+    const quantity = delta < 0 ? Math.min(now.quantity + delta, Math.max(room, 1)) : now.quantity + delta;
     if (quantity < 1) return;
-    if (quantity > line.stock) return notify(line.name + ": en fazla " + line.stock + " adet alabilirsiniz.");
+    if (quantity > room)
+      return notify(line.name + ": en fazla " + line.stock + " adet alabilirsiniz.");
     setCart((c) => ({
       ...c,
-      items: c.items.map((i) => (i.productId === line.productId ? { ...i, quantity } : i)),
+      items: c.items.map((i) => (lineKey(i) === lineKey(line) ? { ...i, quantity } : i)),
     }));
-    return queueCart("/api/cart/items/" + line.productId, {
-      method: "PATCH",
-      body: JSON.stringify({ quantity }),
-    });
+    return queueCart(
+      "/api/cart/items/" + line.productId,
+      { method: "PATCH", body: JSON.stringify({ quantity }) },
+      { color: line.color || "" },
+    );
   };
-  const removeLine = (line) => {
-    setCart((c) => ({ ...c, items: c.items.filter((i) => i.productId !== line.productId) }));
-    notify(line.name + " sepetten çıkarıldı.");
-    return queueCart("/api/cart/items/" + line.productId, { method: "DELETE" });
+  const removeLine = async (line) => {
+    setCart((c) => ({ ...c, items: c.items.filter((i) => lineKey(i) !== lineKey(line)) }));
+    if (
+      await queueCart(
+        "/api/cart/items/" + line.productId,
+        { method: "DELETE" },
+        { color: line.color || "" },
+      )
+    )
+      notify(line.name + " sepetten çıkarıldı.");
+  };
+  const applyCoupon = async (code) => {
+    const next = await loadCart(code);
+    if (!next) return;
+    if (next.summary.couponValid) {
+      setCoupon(code);
+      setCouponError("");
+      return;
+    }
+    setCouponError("İndirim kodu geçersiz");
+    setCoupon("");
+    if (coupon) loadCart("");
+  };
+  const clearCoupon = () => {
+    setCoupon("");
+    setCouponText("");
+    setCouponError("");
+    loadCart("");
+  };
+  const saveAddress = async (body) => {
+    const saved = await api("/api/addresses", { method: "POST", body: JSON.stringify(body) });
+    await loadAddresses();
+    setAddressChoice(saved._id);
+    return saved._id;
+  };
+  const placeOrder = async ({ addressId }) => {
+    if (couponText.trim() && couponText.trim() !== coupon) {
+      setCouponError("Bu kod henüz uygulanmadı.");
+      throw Error("Yazdığınız indirim kodu uygulanmadı. “Uygula”ya basın ya da kutuyu temizleyin.");
+    }
+    try {
+      const r = await api("/api/orders", {
+        method: "POST",
+        body: JSON.stringify({
+          addressId,
+          acceptTerms: true,
+          couponCode: cart.summary?.couponCode,
+          // Üyenin ekranda gördüğü içerik; değiştiyse sunucu yeniden onay ister.
+          cartSignature: cart.signature,
+        }),
+      });
+      if (r.url) {
+        location.href = r.url;
+        return;
+      }
+      await api("/api/orders/" + r.order._id + "/pay", { method: "POST" });
+    } catch (e) {
+      if (e.data?.cart) setCart(e.data.cart);
+      else loadCart();
+      refreshProducts();
+      throw e;
+    }
+    setCoupon("");
+    setCouponText("");
+    await loadCart("");
+    refreshProducts();
+    notify("Demo sipariş oluşturuldu. Gerçek ödeme alınmadı.");
+    await openOrders();
   };
   const count = cart.items.reduce((s, i) => s + i.quantity, 0);
   useEffect(() => {
@@ -410,46 +638,69 @@ function App() {
     api("/api/me")
       .then(setUser)
       .catch(() => setUser(null));
-    Promise.all([
-      api("/api/products"),
-      api("/api/payment-config"),
-      api("/api/settings/public"),
-      api("/api/categories"),
-      api("/api/consent"),
-    ])
-      .then(([p, c, s, cats, cons]) => {
-        setProducts(p);
-        setProductsReady(true);
-        const linked = new URLSearchParams(location.search).get("urun");
-        const lp = linked && p.find((x) => x._id === linked);
-        if (lp) {
-          setSelected(lp);
-          setModal("detail");
-        }
-        if (linked) history.replaceState({}, "", "/");
-        setPayment(c);
-        setSettings(s);
-        setCategories(cats);
-        setConsent(cons.analytics);
-      })
-      .catch((e) => setLoadError(e.message));
-    const resetToken = new URLSearchParams(location.search).get("reset");
+    // Her istek bağımsızdır: biri başarısız olursa katalog yine açılır.
+    loadProducts().then((p) => p && openLinkedProduct(p));
+    api("/api/payment-config").then(setPayment).catch(() => {});
+    api("/api/settings/public").then(setSettings).catch(() => {});
+    api("/api/categories").then(setCategories).catch(() => {});
+    api("/api/consent").then((c) => setConsent(c.analytics)).catch(() => {});
+    const params = new URLSearchParams(location.search);
+    const resetToken = params.get("reset");
     if (resetToken && /^[a-f\d]{64}$/.test(resetToken)) {
       setResetToken(resetToken);
       setModal("reset");
-      history.replaceState({}, "", "/");
     }
-    const id = new URLSearchParams(location.search).get("payment");
-    if (id)
-      api("/api/orders/" + id + "/pay", { method: "POST" })
-        .then(() => {
-          notify("Ödeme doğrulandı. Siparişlerinizden takip edebilirsiniz.");
-          api("/api/cart").then(setCart).catch(() => {});
-          refreshProducts();
-          history.replaceState({}, "", "/");
-        })
-        .catch((e) => notify(e.message));
+    // Ödeme dönüşü adreste kalmaz; giriş gerekirse sonuç girişten sonra gösterilir.
+    const paid = params.get("payment");
+    if (paid) sessionStorage.setItem(PAYMENT_KEY, paid);
+    if (resetToken || paid) history.replaceState({}, "", "/");
   }, []);
+  /* Paylaşılan ürün bağlantısı: /?urun=<id> */
+  const openLinkedProduct = async (list) => {
+    const id = new URLSearchParams(location.search).get("urun");
+    if (!id) return;
+    history.replaceState(history.state, "", "/");
+    let p = list.find((x) => x._id === id);
+    if (!p) p = await api("/api/products/" + encodeURIComponent(id)).catch(() => null);
+    if (!p) return notify("Bağlantıdaki ürün bulunamadı. Diğer ürünlerimize göz atabilirsiniz.");
+    setSelected(p);
+    setModal("detail");
+  };
+  useEffect(() => {
+    const id = sessionStorage.getItem(PAYMENT_KEY);
+    if (!id || user === undefined) return;
+    if (!user) {
+      setLoginNotice("Ödemenizin sonucunu görmek için siparişi verdiğiniz hesapla giriş yapın.");
+      setModal("login");
+      return;
+    }
+    sessionStorage.removeItem(PAYMENT_KEY);
+    api("/api/orders/" + encodeURIComponent(id) + "/pay", { method: "POST" })
+      .then(() => ({
+        title: "Ödemeniz alındı",
+        text: "Siparişiniz oluşturuldu. Durumunu Siparişlerim bölümünden takip edebilirsiniz.",
+      }))
+      .catch((e) => ({
+        title:
+          e.code === "stock_conflict"
+            ? "Siparişiniz tamamlanamadı"
+            : e.code === "payment_failed"
+              ? "Ödeme başarısız"
+              : "Ödeme sonucu doğrulanamadı",
+        text:
+          e.code === "payment_failed"
+            ? e.message + " Siparişlerim bölümünden ödemeyi yeniden deneyebilir ya da siparişi iptal edebilirsiniz."
+            : e.message === "Ödeme doğrulanıyor."
+              ? "Ödemeniz henüz onaylanmadı. Birkaç dakika sonra Siparişlerim bölümünden kontrol edin."
+              : e.message,
+      }))
+      .then((r) => {
+        setPaymentResult(r);
+        setModal("payment");
+        loadCart("");
+        refreshProducts();
+      });
+  }, [user?.id, user === undefined]);
   useEffect(() => {
     if (toast) {
       const t = setTimeout(() => {
@@ -468,34 +719,82 @@ function App() {
       setOrders(await api("/api/orders"));
       setModal("orders");
     } catch (e) {
-      notify(e.message);
-      setModal("login");
+      if (e.code !== "auth") notify(e.message);
     }
   };
-  const q = fold(search.trim());
   let shown = products.filter(
-    (p) =>
-      (category === "Tümü" || category === p.category) &&
-      (!q || fold([p.name, p.category, p.description].join(" ")).includes(q)),
+    (p) => (category === "Tümü" || category === p.category) && matchesSearch(p, search),
   );
+  // Kategori listesi gelmezse sekmeler ürünlerden çıkarılır.
+  const categoryNames = categories.length
+    ? categories.map((c) => c.name)
+    : [...new Set(products.map((p) => p.category))];
+  useEffect(() => {
+    if (category !== "Tümü" && categories.length && !categories.some((c) => c.name === category))
+      setCategory("Tümü");
+  }, [categories]);
+  useEffect(() => {
+    if (page !== "home" || location.pathname !== "/") return;
+    // Ürün bağlantısı işlenene kadar adres değiştirilmez.
+    if (/[?&](urun|reset|payment)=/.test(location.search)) return;
+    history.replaceState(history.state, "", catalogUrl({ category, search, sort }));
+  }, [page, category, search, sort]);
   if (sort === "low") shown.sort((a, b) => a.price - b.price);
   if (sort === "high") shown.sort((a, b) => b.price - a.price);
-  const openInfo = (k) => {
+  const go = (nextPage, url) => {
+    navigate(url);
     setModal(null);
-    setPage("info:" + k);
-    history.pushState({}, "", infoHref(k));
+    setPage(nextPage);
     window.scrollTo(0, 0);
   };
+  const openInfo = (k) => go("info:" + k, infoHref(k));
+  const openAbout = () => go("about", infoHref(ABOUT));
+  const goHome = () => go("home", catalogUrl({ category, search, sort }));
+  // Yeni sayfa açılınca klavye odağı altbilgide kalmaz, sayfa başlığına geçer.
+  const firstPage = useRef(true);
+  useEffect(() => {
+    if (firstPage.current) {
+      firstPage.current = false;
+      return;
+    }
+    if (page === "home" || page === "admin") return;
+    const h = document.querySelector("main h1");
+    if (!h) return;
+    h.tabIndex = -1;
+    h.focus({ preventScroll: true });
+  }, [page]);
+  const closeModal = () => {
+    // Stüdyodan girişe geçen üye vazgeçerse yerleşimine döner.
+    const back = ["login", "register", "forgot"].includes(modal) && afterLogin === "studio" ? "studio" : null;
+    setModal(back);
+    setAfterLogin(null);
+    setLoginNotice("");
+    pendingAdd.current = null;
+    return back;
+  };
+  closeRef.current = closeModal;
   useEffect(() => {
     const onPop = () => {
-      const k = new URLSearchParams(location.search).get("sayfa");
-      setPage(k && INFO_PAGES[k] ? "info:" + k : "home");
+      if (skipPop.current) {
+        skipPop.current = false;
+        return;
+      }
+      if (modalRef.current) {
+        if (closeRef.current()) history.pushState({ wbModal: true }, "", location.href);
+        return;
+      }
+      const u = readUrl();
+      setPage(u.page);
+      setCategory(u.category);
+      setSearch(u.search);
+      setSort(u.sort);
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
   const collection = () => {
-    if (location.search.includes("sayfa=")) history.pushState({}, "", "/");
+    if (page !== "home") navigate(catalogUrl({ category, search, sort }));
+    setModal(null);
     setPage("home");
     setPageKey(k => k + 1);
     setTimeout(
@@ -506,9 +805,46 @@ function App() {
       30,
     );
   };
+  const loggedIn = (u) => {
+    setUser(u);
+    setLoginNotice("");
+    if (u.role === "admin") {
+      setPage("admin");
+      setModal(null);
+    } else if (u.role === "manager") {
+      staffModalShown.current = true;
+      openPanel("orders");
+    } else setModal(afterLogin);
+    setAfterLogin(null);
+    notify("Hoş geldin, " + u.name);
+  };
+  const logout = async () => {
+    try {
+      await api("/api/logout", { method: "POST" });
+    } catch (e) {
+      return notify("Çıkış yapılamadı, hâlâ giriş yapmış durumdasınız. " + e.message);
+    }
+    setUser(null);
+    setModal(null);
+    setPage("home");
+  };
+  const unread = notifications.filter((n) => !n.read).length;
+  const readNotifications = async (path) => {
+    try {
+      await api("/api/notifications/" + path, { method: "POST" });
+      await loadNotifications();
+    } catch (e) {
+      notify(e.message);
+    }
+  };
+  const similar = selected?.isActive === false
+    ? [...products]
+        .sort((a, b) => (b.category === selected.category) - (a.category === selected.category))
+        .slice(0, 3)
+    : [];
   return (
     <>
-      <div className="announcement" hidden={panelView}>
+      <div className="announcement" hidden={panelView} role="region" aria-label="Duyuru">
         <em className="ann-lead">Doğanın içinde, evinizin konforunda.</em>{" "}
         <span>
           {shippingText(settings) || "Güvenli ödeme · Kolay teslimat"}
@@ -517,11 +853,10 @@ function App() {
       <header className="navbar">
         <a
           className="brand"
-          href="#"
+          href="/"
           onClick={(e) => {
             e.preventDefault();
-            setPage("home");
-            window.scrollTo(0, 0);
+            goHome();
           }}
         >
           <span className="brand-symbol">✳</span>
@@ -536,19 +871,12 @@ function App() {
           >
             Koleksiyon
           </button>
-          <button
-            onClick={() => {
-              openStudio(products[0]);
-            }}
-          >
-            Bahçeni Tasarla <span className="tiny-tag">3D</span>
-          </button>
-          <button
-            onClick={() => {
-              setPage("about");
-              window.scrollTo(0, 0);
-            }}
-          >
+          {previewOn && (
+            <button onClick={() => openStudio(products[0])}>
+              Bahçeni Tasarla <span className="tiny-tag">3D</span>
+            </button>
+          )}
+          <button className={page === "about" ? "active" : ""} onClick={openAbout}>
             Hikâyemiz
           </button>
         </nav>
@@ -571,12 +899,13 @@ function App() {
           )}
           <button
             className="account"
-            aria-label={user ? `Hesabım (${user.name})` : user === undefined ? "Hesap bilgisi yükleniyor" : "Giriş yap / üye ol"}
+            aria-label={user ? `Hesabım (${user.name})${unread ? `, ${unread} okunmamış bildirim` : ""}` : user === undefined ? "Hesap bilgisi yükleniyor" : "Giriş yap / üye ol"}
             aria-busy={user === undefined}
             disabled={user === undefined}
             onClick={() => setModal(user ? "account" : "login")}
           >
             ♙ <span>{user ? user.name.split(" ")[0] : user === undefined ? "…" : "Giriş yap"}</span>
+            {unread > 0 && <b className="unread-badge" aria-hidden="true">{unread > 9 ? "9+" : unread}</b>}
           </button>
           <button className="cart-btn" hidden={isStaff} onClick={() => setModal("cart")}>
             Sepet <span>{count}</span>
@@ -585,8 +914,7 @@ function App() {
       </header>
       {loadError && (
         <div className="error-banner">
-          {loadError}{" "}
-          <button onClick={() => location.reload()}>Tekrar dene</button>
+          {loadError} <button onClick={loadProducts}>Tekrar dene</button>
         </div>
       )}
       {shownPage === "admin" ? (
@@ -612,6 +940,8 @@ function App() {
           onHome={collection}
           onOpen={openInfo}
         />
+      ) : page === "notfound" ? (
+        <NotFound onHome={collection} />
       ) : page === "about" ? (
         <main className="about page-transition" key={"about-" + pageKey}>
           <span className="eyebrow reveal">HİKÂYEMİZ</span>
@@ -625,19 +955,22 @@ function App() {
             alışverişini bir tasarım deneyimine dönüştüren web programlama
             projesidir.
           </p>
-          <p className="reveal">
-            Mobilyayı satın almadan önce kendi alanınızda deneyin. Bahçe
-            fotoğrafınızı yükleyin, 3D modeli yerleştirin ve sizin için doğru
-            düzeni bulun.
-          </p>
-          <button
-            className="primary reveal"
-            onClick={() => {
-              openStudio(products[0]);
-            }}
-          >
-            Tasarım stüdyosunu keşfet ↗
-          </button>
+          {previewOn ? (
+            <>
+              <p className="reveal">
+                Mobilyayı satın almadan önce kendi alanınızda deneyin. Bahçe
+                fotoğrafınızı yükleyin, 3D modeli yerleştirin ve sizin için doğru
+                düzeni bulun.
+              </p>
+              <button className="primary reveal" onClick={() => openStudio(products[0])}>
+                Tasarım stüdyosunu keşfet ↗
+              </button>
+            </>
+          ) : (
+            <button className="primary reveal" onClick={collection}>
+              Koleksiyonu keşfet ↗
+            </button>
+          )}
         </main>
       ) : (
         <main className="page-transition" key={"home-" + pageKey}>
@@ -654,22 +987,24 @@ function App() {
                 <em>Tam senlik bir bahçe.</em>
               </h1>
               <p>
-                Yaşam alanını dışarı taşı. Zamansız tasarımları keşfet,
-                <br className="desktop" /> satın almadan önce kendi bahçende
-                gör.
+                Yaşam alanını dışarı taşı. Zamansız tasarımları keşfet
+                {previewOn ? (
+                  <>
+                    ,<br className="desktop" /> satın almadan önce kendi bahçende gör.
+                  </>
+                ) : (
+                  "."
+                )}
               </p>
               <div className="hero-buttons">
                 <button className="cream-btn" onClick={collection}>
                   Koleksiyonu keşfet <span>↗</span>
                 </button>
-                <button
-                  className="glass-btn"
-                  onClick={() => {
-                    openStudio(products[0]);
-                  }}
-                >
-                  ◈ Bahçemde dene
-                </button>
+                {previewOn && (
+                  <button className="glass-btn" onClick={() => openStudio(products[0])}>
+                    ◈ Bahçemde dene
+                  </button>
+                )}
               </div>
               <div className="hero-bottom">
                 <span>DOĞADAN İLHAM ALAN TASARIMLAR</span>
@@ -695,12 +1030,14 @@ function App() {
                 <small>Doğal dokular, zamansız çizgiler</small>
               </p>
             </div>
-            <div className="reveal">
-              <span>◈</span>
-              <p>
-                Önce bahçende gör<small>Fotoğrafın üzerinde 3D deneyim</small>
-              </p>
-            </div>
+            {previewOn && (
+              <div className="reveal">
+                <span>◈</span>
+                <p>
+                  Önce bahçende gör<small>Fotoğrafın üzerinde 3D deneyim</small>
+                </p>
+              </div>
+            )}
             <div className="reveal">
               <span>♙</span>
               <p>
@@ -719,6 +1056,7 @@ function App() {
           <Balcony
             api={api}
             products={products}
+            previewOn={previewOn}
             onPreview={openStudio}
             onDetail={openDetail}
           />
@@ -736,9 +1074,10 @@ function App() {
             </div>
             <div className="filters">
               <div className="tabs">
-                {["Tümü", ...categories.map((c) => c.name)].map((c) => (
+                {["Tümü", ...categoryNames].map((c) => (
                   <button
                     key={c}
+                    aria-pressed={c === category}
                     className={c === category ? "selected" : ""}
                     onClick={() => setCategory(c)}
                   >
@@ -795,7 +1134,8 @@ function App() {
                       className="quick-add"
                       onClick={() => add(p)}
                       aria-label={p.name + " sepete ekle"}
-                      disabled={!p.stock}
+                      disabled={!p.stock || isAdding(p)}
+                      aria-busy={isAdding(p)}
                     >
                       +
                     </button>
@@ -808,7 +1148,7 @@ function App() {
                   <div className="product-meta">
                     <small>{p.category.toLocaleUpperCase("tr")}</small>
                     <span className={"stock-label" + (p.stock ? "" : " out")}>
-                      {!p.stock ? "Tükendi" : p.stock <= 3 ? `Son ${p.stock} ürün` : "Stokta"}
+                      {stockText(p.stock)}
                     </span>
                     <h3>
                       <button
@@ -849,7 +1189,7 @@ function App() {
               </button>
             )}
           </section>
-          <section className="design-promo">
+          {previewOn && <section className="design-promo">
             <div className="promo-photo reveal-left">
               <span className="floating-pill">
                 ◈ SENİN ALANIN, SENİN TASARIMIN
@@ -879,13 +1219,13 @@ function App() {
                 Ücretsiz · İndirme gerektirmez · Fotoğrafın sende kalır
               </small>
             </div>
-          </section>
+          </section>}
         </main>
       )}
       <footer hidden={panelView}>
         <div className="footer-top">
           <div>
-            <a className="brand">
+            <a className="brand" href="/" onClick={(e) => { e.preventDefault(); goHome(); }}>
               <span className="brand-symbol">✳</span>
               <span>
                 woody<span className="brand-bottom">bambu.</span>
@@ -896,13 +1236,9 @@ function App() {
           <div>
             <strong>Keşfet</strong>
             <button onClick={collection}>Koleksiyon</button>
-            <button
-              onClick={() => {
-                openStudio(products[0]);
-              }}
-            >
-              3D tasarım stüdyosu
-            </button>
+            {previewOn && (
+              <button onClick={() => openStudio(products[0])}>3D tasarım stüdyosu</button>
+            )}
           </div>
           <div>
             <strong>Hesabın</strong>
@@ -922,7 +1258,7 @@ function App() {
           <div>
             <strong>Birlikte tasarlayalım.</strong>
             <p>Bahçen için yeni bir başlangıç.</p>
-            <button onClick={() => { setPage("about"); window.scrollTo(0, 0); }}>
+            <button onClick={openAbout}>
               Hikâyemizi keşfet ↗
             </button>
           </div>
@@ -972,27 +1308,36 @@ function App() {
             settings={settings}
             onAddToCart={add}
             cartItems={cart.items}
-            onLoginRequest={() => {
-              notify(VAL.VAL019);
+            draft={studioDraft.current}
+            onLoginRequest={(draft) => {
+              // Girişten sonra ya da vazgeçince aynı yerleşimle devam edilir.
+              studioDraft.current = draft;
+              setLoginNotice(VAL.VAL019);
               setAfterLogin("studio");
               setModal("login");
             }}
-            onClose={() => setModal(null)}
+            onClose={closeModal}
           />
         </Suspense>
       )}
       {modal && modal !== "studio" && (
-        <div className="overlay" onClick={() => setModal(null)}>
+        <div
+          className="overlay"
+          // Yazı seçerken fare pencere dışında bırakılırsa pencere kapanmaz.
+          onMouseDown={(e) => (overlayPress.current = e.target === e.currentTarget)}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && overlayPress.current) closeModal();
+          }}
+        >
           <section
             role="dialog"
             aria-modal="true"
             aria-label={MODAL_LABELS[modal] || (modal === "detail" ? selected?.name : null) || "Pencere"}
             className={"modal " + (modal === "cart" ? "cart-modal" : "")}
-            onClick={(e) => e.stopPropagation()}
           >
             <button
               className="close icon"
-              onClick={() => setModal(null)}
+              onClick={closeModal}
               aria-label="Kapat"
             >
               ×
@@ -1005,86 +1350,7 @@ function App() {
                     ? "Merhaba."
                     : "Yeni bir başlangıç."}
                 </h2>
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    setBusy(true);
-                    try {
-                      const body = Object.fromEntries(new FormData(e.target));
-                      if (modal === "register") body.kvkk = body.kvkk === "on";
-                      const u = await api("/api/auth/" + modal, {
-                        method: "POST",
-                        body: JSON.stringify(body),
-                      });
-                      setUser(u);
-                      if (u.role === "admin") {
-                        setPage("admin");
-                        setModal(null);
-                      } else if (u.role === "manager") {
-                        staffModalShown.current = true;
-                        openPanel("orders");
-                      } else setModal(afterLogin);
-                      setAfterLogin(null);
-                      notify("Hoş geldin, " + u.name);
-                    } catch (e) {
-                      notify(e.message);
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                >
-                  {modal === "register" && (
-                    <label>
-                      Ad soyad
-                      <input
-                        name="name"
-                        required
-                        maxLength="80"
-                        autoComplete="name"
-                      />
-                    </label>
-                  )}
-                  <label>
-                    E-posta
-                    <input
-                      name="email"
-                      type={modal === "login" ? "text" : "email"}
-                      required
-                      autoComplete={modal === "login" ? "username" : "email"}
-                    />
-                  </label>
-                  <label>
-                    Şifre
-                    <input
-                      name="password"
-                      type="password"
-                      required
-                      minLength={modal === "login" ? undefined : "8"}
-                      maxLength="128"
-                      autoComplete={
-                        modal === "login" ? "current-password" : "new-password"
-                      }
-                    />
-                  </label>
-                  {modal === "register" && (
-                    <label className="check">
-                      <input type="checkbox" name="kvkk" required />
-                      <span>
-                        <a href={infoHref("kvkk")} target="_blank" rel="noopener">
-                          KVKK aydınlatma metnini
-                        </a>{" "}
-                        okudum, kişisel verilerimin üyelik ve sipariş için işlenmesini kabul ediyorum.
-                      </span>
-                    </label>
-                  )}
-                  <button className="primary" disabled={busy}>
-                    {busy
-                      ? "Lütfen bekleyin…"
-                      : modal === "login"
-                        ? "Giriş yap"
-                        : "Hesap oluştur"}
-                  </button>
-                </form>
+                <AuthForm key={modal} mode={modal} notice={loginNotice} onDone={loggedIn} />
                 {modal === "login" && (
                   <button className="text-btn" onClick={() => setModal("forgot")}>
                     Şifremi unuttum
@@ -1102,7 +1368,7 @@ function App() {
                 </button>
               </>
             )}
-            {modal === "forgot" && <ForgotForm notify={notify} onBack={() => setModal("login")} />}
+            {modal === "forgot" && <ForgotForm onBack={() => setModal("login")} />}
             {modal === "reset" && (
               <ResetForm
                 token={resetToken}
@@ -1112,6 +1378,15 @@ function App() {
                   setModal("login");
                 }}
               />
+            )}
+            {modal === "payment" && paymentResult && (
+              <div role="status">
+                <h2>{paymentResult.title}</h2>
+                <p>{paymentResult.text}</p>
+                <button className="primary" onClick={openOrders}>
+                  Siparişlerim
+                </button>
+              </div>
             )}
             {modal === "account" && user && (
               <>
@@ -1144,22 +1419,26 @@ function App() {
                     </button>
                   )}
                 </div>
-                <h3>Bildirimler</h3>
+                <div className="section-row">
+                  <h3>Bildirimler{unread > 0 && ` (${unread} okunmamış)`}</h3>
+                  {unread > 0 && (
+                    <button className="text-btn" onClick={() => readNotifications("read-all")}>
+                      Tümünü okundu yap
+                    </button>
+                  )}
+                </div>
                 {!notifications.length ? (
                   <p className="muted">Yeni bildiriminiz yok.</p>
                 ) : (
                   <ul className="notifications">
-                    {notifications.slice(0, 8).map((n) => (
+                    {(allNotifications ? notifications : notifications.slice(0, 8)).map((n) => (
                       <li key={n._id} className={n.read ? "" : "unread"}>
                         <span>{n.message}</span>
                         <small>{istanbulDate(n.createdAt)}</small>
                         {!n.read && (
                           <button
                             className="text-btn"
-                            onClick={async () => {
-                              await api("/api/notifications/" + n._id + "/read", { method: "POST" }).catch(() => {});
-                              loadNotifications();
-                            }}
+                            onClick={() => readNotifications(n._id + "/read")}
                           >
                             Okundu
                           </button>
@@ -1167,6 +1446,11 @@ function App() {
                       </li>
                     ))}
                   </ul>
+                )}
+                {notifications.length > 8 && (
+                  <button className="text-btn" onClick={() => setAllNotifications((v) => !v)}>
+                    {allNotifications ? "Daha az göster" : `Tümünü göster (${notifications.length})`}
+                  </button>
                 )}
                 {!isStaff && (
                   <>
@@ -1183,10 +1467,13 @@ function App() {
                     </div>
                     <button
                       className="text-btn"
+                      aria-label={a.title + " adresini sil"}
                       onClick={async () => {
+                        if (!confirm(`“${a.title}” adresi silinsin mi?`)) return;
                         try {
                           await api("/api/addresses/" + a._id, { method: "DELETE" });
-                          loadAddresses();
+                          await loadAddresses();
+                          notify("Adres silindi");
                         } catch (e) {
                           notify(e.message);
                         }
@@ -1204,7 +1491,6 @@ function App() {
                       loadAddresses();
                       notify("Adres kaydedildi");
                     }}
-                    notify={notify}
                   />
                 </details>
                   </>
@@ -1219,15 +1505,7 @@ function App() {
                     Ürün deneyimini iyileştirmek için anonim davranış ölçümüne izin veriyorum
                   </label>
                 )}
-                <button
-                  className="text-btn"
-                  onClick={async () => {
-                    await api("/api/logout", { method: "POST" });
-                    setUser(null);
-                    setModal(null);
-                    setPage("home");
-                  }}
-                >
+                <button className="text-btn" onClick={logout}>
                   Çıkış yap
                 </button>
               </>
@@ -1244,25 +1522,35 @@ function App() {
                 <p className="muted ship-line">{shippingText(settings)}</p>
                 <p>
                   {selected.isActive === false
-                    ? VAL.VAL004
-                    : selected.stock > 0
-                      ? selected.stock <= 9
-                        ? `Stokta son ${selected.stock} adet`
-                        : "Stokta"
-                      : "Tükendi"}
+                    ? "Bu ürün artık satışta değil."
+                    : stockText(selected.stock)}
                   {previewOn &&
+                    selected.isActive !== false &&
                     selected.model3dUrl &&
                     (selected.model3dUrl.startsWith("builtin:")
                       ? " · Temsili 3D model ile önizleme"
                       : " · Ürünün kendi 3D modeliyle önizleme")}
                 </p>
-                <button
-                  className="primary"
-                  onClick={() => add(selected)}
-                  disabled={!selected.stock || selected.isActive === false}
-                >
-                  Sepete ekle
-                </button>
+                {selected.isActive === false ? (
+                  similar.length > 0 && (
+                    <div className="similar">
+                      <h3>Benzer ürünler</h3>
+                      {similar.map((p) => (
+                        <button key={p._id} className="secondary" onClick={() => openDetail(p)}>
+                          {p.name} · {money(p.price)}
+                        </button>
+                      ))}
+                    </div>
+                  )
+                ) : (
+                  <button
+                    className="primary"
+                    onClick={() => add(selected)}
+                    disabled={!selected.stock || isAdding(selected)}
+                  >
+                    {isAdding(selected) ? "Ekleniyor…" : "Sepete ekle"}
+                  </button>
+                )}
                 {previewOn && selected.model3dUrl && selected.isActive !== false && (
                   <button
                     className="secondary"
@@ -1275,298 +1563,45 @@ function App() {
               </>
             )}
             {modal === "cart" && (
-              <>
-                <span className="eyebrow">SANA AİT BİR KÖŞE</span>
-                <h2>
-                  Sepetin <small>({count})</small>
-                </h2>
-                {!user ? (
-                  <>
-                    <p className="empty">Sepet oluşturmak için giriş yapın veya üye olun.</p>
-                    <button className="primary" onClick={() => setModal("login")}>
-                      Giriş yap
-                    </button>
-                  </>
-                ) : !cart.items.length ? (
-                  <>
-                    <p className="empty">
-                      Sepetin henüz boş. Bahçen için güzel bir şey seç.
-                    </p>
-                    <button className="primary" disabled>
-                      Ödemeye geç
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    {cart.items.map((i) => (
-                      <div className="cart-item" key={i.productId}>
-                        <img
-                          src={i.image || products.find((p) => p._id === i.productId)?.image || PLACEHOLDER_IMG}
-                          alt={i.name}
-                          onError={(e) => {
-                            if (!e.currentTarget.src.endsWith(PLACEHOLDER_IMG)) e.currentTarget.src = PLACEHOLDER_IMG;
-                          }}
-                        />
-                        <div className="cart-line">
-                          <strong>{i.name}</strong>
-                          {i.colorName && (
-                            <span className="cart-color">
-                              <i style={{ background: i.color }} aria-hidden="true" /> Renk: {i.colorName}
-                            </span>
-                          )}
-                          <p>
-                            {money(i.price)} / adet
-                            {!i.isActive && <em className="warn"> · {VAL.VAL004}</em>}
-                          </p>
-                          <div className="quantity">
-                            <button
-                              aria-label={`${i.name} adedini azalt`}
-                              title={i.quantity <= 1 ? "Ürünü çıkarmak için Kaldır'a basın" : undefined}
-                              disabled={i.quantity <= 1}
-                              onClick={() => stepQuantity(i, -1)}
-                            >
-                              −
-                            </button>
-                            <span aria-live="polite">{i.quantity}</span>
-                            <button
-                              aria-label={`${i.name} adedini artır`}
-                              disabled={i.quantity >= i.stock}
-                              onClick={() => stepQuantity(i, 1)}
-                            >
-                              +
-                            </button>
-                            <button onClick={() => removeLine(i)}>Kaldır</button>
-                          </div>
-                          {i.quantity >= i.stock && (
-                            <small className="muted">Bu üründen en fazla {i.stock} adet alabilirsiniz.</small>
-                          )}
-                        </div>
-                        <strong className="line-total" aria-label={`Satır toplamı ${money(i.price * i.quantity)}`}>
-                          {money(i.price * i.quantity)}
-                        </strong>
-                      </div>
-                    ))}
-                    {settings?.commerce.couponEnabled && (
-                      <form
-                        className="coupon"
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          loadCart(coupon);
-                        }}
-                      >
-                        <label>
-                          İndirim kodu
-                          <input
-                            value={coupon}
-                            onChange={(e) => setCoupon(e.target.value.toUpperCase())}
-                            maxLength="20"
-                          />
-                        </label>
-                        <button className="secondary">Uygula</button>
-                        {coupon && cart.summary?.couponValid === false && (
-                          <small className="warn">İndirim kodu geçersiz</small>
-                        )}
-                      </form>
-                    )}
-                    <dl className="summary">
-                      <dt>Ara toplam</dt>
-                      <dd>{money(cart.summary?.subtotal)}</dd>
-                      {cart.summary?.discount > 0 && (
-                        <>
-                          <dt>İndirim ({cart.summary.couponCode})</dt>
-                          <dd>−{money(cart.summary.discount)}</dd>
-                        </>
-                      )}
-                      <dt>Kargo</dt>
-                      <dd>{cart.summary?.shipping ? money(cart.summary.shipping) : "Ücretsiz"}</dd>
-                      {cart.summary?.shipping > 0 && settings?.commerce.freeShipThreshold > 0 && (
-                        <dd className="ship-hint">
-                          {money(settings.commerce.freeShipThreshold - cart.summary.subtotal)} daha
-                          ekleyin, kargo ücretsiz olsun.
-                        </dd>
-                      )}
-                      <dt className="total">Genel toplam</dt>
-                      <dd className="total">{money(cart.summary?.total)}</dd>
-                    </dl>
-                    <p className="muted">
-                      Tutar sunucuda hesaplanır; ödeme öncesinde stok ve fiyat yeniden doğrulanır.
-                    </p>
-                    <div className="payment-note">
-                      {payment?.label || "Ödeme bilgisi yükleniyor…"}
-                      {payment?.provider === "iyzico" &&
-                        " · Sandbox test bilgileri kullanılır. Gerçek kart veya kimlik bilgisi girmeyin."}
-                    </div>
-                    {!["customer", "admin"].includes(user.role) ? (
-                      <p className="warn">Yönetici hesabıyla sipariş verilemez.</p>
-                    ) : (
-                      <form
-                        onSubmit={async (e) => {
-                          e.preventDefault();
-                          const f = new FormData(e.target);
-                          let addressId = f.get("addressId");
-                          setBusy(true);
-                          try {
-                            await cartQueue.current;
-                            if (!addressId || addressId === "new") {
-                              // Yeni adres hesaba kaydedilir; sipariş bu adresle verilir.
-                              const saved = await api("/api/addresses", {
-                                method: "POST",
-                                body: JSON.stringify({
-                                  title: "Teslimat adresi",
-                                  fullName: f.get("fullName"),
-                                  phone: f.get("phone"),
-                                  city: f.get("city"),
-                                  district: f.get("district"),
-                                  line: f.get("line"),
-                                }),
-                              });
-                              addressId = saved._id;
-                              await loadAddresses();
-                              setAddressChoice(saved._id);
-                            }
-                            const r = await api("/api/orders", {
-                              method: "POST",
-                              body: JSON.stringify({
-                                addressId,
-                                acceptTerms: f.get("ch_distance_sales") === "on",
-                                couponCode: cart.summary?.couponCode,
-                              }),
-                            });
-                            if (r.url) {
-                              location.href = r.url;
-                              return;
-                            }
-                            await api("/api/orders/" + r.order._id + "/pay", {
-                              method: "POST",
-                            });
-                            setCoupon("");
-                            await loadCart("");
-                            refreshProducts();
-                            notify(
-                              "Demo sipariş oluşturuldu. Gerçek ödeme alınmadı.",
-                            );
-                            await openOrders();
-                          } catch (e) {
-                            notify(e.message);
-                            loadCart();
-                            refreshProducts();
-                          } finally {
-                            setBusy(false);
-                          }
-                        }}
-                      >
-                        <label>
-                          Teslimat adresi
-                          <select
-                            name="addressId"
-                            value={addressChoice}
-                            onChange={(e) => setAddressChoice(e.target.value)}
-                          >
-                            {addresses.map((a) => (
-                              <option key={a._id} value={a._id} disabled={!a.phone}>
-                                {a.title} — {a.line}, {a.district}/{a.city}
-                                {a.phone ? "" : " (telefon eksik)"}
-                              </option>
-                            ))}
-                            <option value="new">Yeni adres ekle</option>
-                          </select>
-                        </label>
-                        {addressChoice === "new" && <AddressFields />}
-                        <label className="check">
-                          <input type="checkbox" name="ch_distance_sales" required />
-                          <span>
-                            <a href={infoHref("on-bilgilendirme")} target="_blank" rel="noopener">
-                              Ön bilgilendirme formunu
-                            </a>{" "}
-                            ve{" "}
-                            <a href={infoHref("mesafeli-satis")} target="_blank" rel="noopener">
-                              mesafeli satış sözleşmesini
-                            </a>{" "}
-                            okudum, onaylıyorum.
-                          </span>
-                        </label>
-                        <button className="primary" disabled={busy || !cart.items.length}>
-                          {busy
-                            ? "İşleniyor…"
-                            : payment?.provider === "iyzico"
-                              ? "Güvenli ödemeye geç ↗"
-                              : "Demo ödemeyi tamamla"}
-                        </button>
-                      </form>
-                    )}
-                  </>
-                )}
-              </>
+              <CartPanel
+                user={user}
+                cart={cart}
+                cartError={cartError}
+                stale={cartStale}
+                settings={settings}
+                payment={payment}
+                products={products}
+                coupon={{
+                  text: couponText,
+                  setText: (v) => {
+                    setCouponText(v);
+                    setCouponError("");
+                  },
+                  applied: coupon,
+                  error: couponError || (coupon && cart.summary?.couponValid === false ? "İndirim kodu geçersiz" : ""),
+                  onApply: applyCoupon,
+                  onClear: clearCoupon,
+                }}
+                checkout={{ addresses, addressChoice, setAddressChoice, saveAddress, onOrder: placeOrder }}
+                onLogin={() => {
+                  setAfterLogin("cart");
+                  setModal("login");
+                }}
+                onReload={() => loadCart()}
+                onStep={stepQuantity}
+                onRemove={removeLine}
+              />
             )}
             {modal === "orders" && (
-              <>
-                <h2>Siparişlerim</h2>
-                {!orders.length ? (
-                  <>
-                    <p>Henüz siparişin yok.</p>
-                    <button className="primary" onClick={() => { setModal(null); collection(); }}>
-                      Alışverişe başla ↗
-                    </button>
-                  </>
-                ) : (
-                  orders.map((o) => (
-                    <div className="order" key={o._id}>
-                      <div>
-                        <strong>#{o._id.slice(-8).toUpperCase()}</strong>
-                        <span className="badge">{STATUS_LABELS[o.status] || o.status}</span>
-                      </div>
-                      <p>
-                        {o.items
-                          .map((i) => `${i.name}${i.colorName ? ` (${i.colorName})` : ""} × ${i.quantity}`)
-                          .join(", ")}
-                      </p>
-                      <p className="muted">
-                        Ara toplam {money(o.subtotal ?? o.total)}
-                        {o.discount > 0 && ` · İndirim −${money(o.discount)}`}
-                        {` · Kargo ${o.shipping ? money(o.shipping) : "ücretsiz"}`}
-                      </p>
-                      <strong>{money(o.total)}</strong>
-                      <small>{istanbulDate(o.createdAt)}</small>
-                      {o.status === "pending" && o.paymentMode === "demo" && (
-                        <button
-                          onClick={async () => {
-                            try {
-                              await api("/api/orders/" + o._id + "/cancel", {
-                                method: "POST",
-                              });
-                              await openOrders();
-                              notify("Sipariş iptal edildi");
-                            } catch (e) {
-                              notify(e.message);
-                            }
-                          }}
-                        >
-                          Siparişi iptal et
-                        </button>
-                      )}
-                      {o.status === "pending" && (
-                        <button
-                          className="secondary"
-                          onClick={async () => {
-                            try {
-                              await api("/api/orders/" + o._id + "/pay", {
-                                method: "POST",
-                              });
-                              await openOrders();
-                              refreshProducts();
-                              notify("Ödeme doğrulandı");
-                            } catch (e) {
-                              notify(e.message);
-                            }
-                          }}
-                        >
-                          Ödeme durumunu doğrula
-                        </button>
-                      )}
-                    </div>
-                  ))
-                )}
-              </>
+              <OrdersPanel
+                orders={orders}
+                notify={notify}
+                reload={async () => {
+                  await openOrders();
+                  refreshProducts();
+                }}
+                onShop={collection}
+              />
             )}
           </section>
         </div>
@@ -1574,80 +1609,6 @@ function App() {
     </>
   );
 }
-function AddressForm({ onSave, notify }) {
-  const [busy, setBusy] = useState(false);
-  return (
-    <form
-      className="admin-form"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        setBusy(true);
-        try {
-          await onSave(Object.fromEntries(new FormData(e.target)));
-          e.target.reset();
-        } catch (err) {
-          notify(err.message);
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      <label>
-        Adres başlığı
-        <input name="title" maxLength="40" placeholder="Ev, iş…" />
-      </label>
-      <AddressFields />
-      <button className="primary" disabled={busy}>Adresi kaydet</button>
-    </form>
-  );
-}
-
-/* Teslimat adresi alanları: ad soyad, telefon, il, ilçe, açık adres (madde 29). */
-function AddressFields() {
-  return (
-    <div className="address-fields">
-      <label>
-        Ad soyad
-        <input name="fullName" required maxLength="80" autoComplete="name" />
-      </label>
-      <label>
-        Telefon
-        <input
-          name="phone"
-          type="tel"
-          required
-          inputMode="tel"
-          maxLength="20"
-          autoComplete="tel"
-          placeholder="05xx xxx xx xx"
-          pattern="^(\+90|0)?\s*[2-5][\d\s]{9,13}$"
-          title="10 haneli telefon numarası, ör. 0532 123 45 67"
-        />
-      </label>
-      <label>
-        İl
-        <input name="city" required maxLength="40" autoComplete="address-level1" />
-      </label>
-      <label>
-        İlçe
-        <input name="district" required maxLength="40" autoComplete="address-level2" />
-      </label>
-      <label className="wide">
-        Açık adres
-        <textarea
-          name="line"
-          required
-          minLength="10"
-          maxLength="300"
-          autoComplete="street-address"
-          placeholder="Mahalle, sokak, bina ve daire numarası"
-        />
-      </label>
-    </div>
-  );
-}
-
-const PLACEHOLDER_IMG = "/images/garden-hero.png";
 const MODAL_LABELS = {
   login: "Giriş yap",
   register: "Üye ol",
@@ -1656,6 +1617,7 @@ const MODAL_LABELS = {
   account: "Hesabım",
   cart: "Sepetin",
   orders: "Siparişlerim",
+  payment: "Ödeme sonucu",
 };
 
 function shippingText(settings, short) {
@@ -1665,96 +1627,10 @@ function shippingText(settings, short) {
     fee = c.shippingFee > 0;
   if (free && fee)
     return short
-      ? `${money(c.freeShipThreshold)} üzeri ücretsiz, altında kargo ${money(c.shippingFee)}`
-      : `${money(c.freeShipThreshold)} üzeri ücretsiz teslimat · altındaki siparişlerde kargo ${money(c.shippingFee)}`;
+      ? `${money(c.freeShipThreshold)} ve üzeri ücretsiz, altında kargo ${money(c.shippingFee)}`
+      : `${money(c.freeShipThreshold)} ve üzeri ücretsiz teslimat · altındaki siparişlerde kargo ${money(c.shippingFee)}`;
   if (fee) return `Kargo ücreti ${money(c.shippingFee)}`;
   return "Ücretsiz teslimat";
-}
-
-function ForgotForm({ notify, onBack }) {
-  const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState("");
-  return (
-    <>
-      <span className="eyebrow">HESABINA DÖN</span>
-      <h2>Şifremi unuttum</h2>
-      {done ? (
-        <p>{done}</p>
-      ) : (
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setBusy(true);
-            try {
-              const r = await api("/api/auth/forgot", {
-                method: "POST",
-                body: JSON.stringify({ email: new FormData(e.target).get("email") }),
-              });
-              setDone(r.message);
-              if (r.devLink) console.info("Şifre sıfırlama bağlantısı (geliştirme):", r.devLink);
-            } catch (err) {
-              notify(err.message);
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          <p className="muted">Hesabınızın e-posta adresini yazın; şifre yenileme bağlantısı gönderelim.</p>
-          <label>
-            E-posta
-            <input name="email" type="email" required autoComplete="email" />
-          </label>
-          <button className="primary" disabled={busy}>
-            {busy ? "Lütfen bekleyin…" : "Bağlantı gönder"}
-          </button>
-        </form>
-      )}
-      <button className="text-btn" onClick={onBack}>
-        ← Girişe dön
-      </button>
-    </>
-  );
-}
-
-function ResetForm({ token, notify, onDone }) {
-  const [busy, setBusy] = useState(false);
-  return (
-    <>
-      <h2>Yeni şifre belirle</h2>
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const f = new FormData(e.target);
-          if (f.get("password") !== f.get("password2")) return notify("Şifreler aynı değil.");
-          setBusy(true);
-          try {
-            const r = await api("/api/auth/reset", {
-              method: "POST",
-              body: JSON.stringify({ token, password: f.get("password") }),
-            });
-            notify(r.message);
-            onDone();
-          } catch (err) {
-            notify(err.message);
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        <label>
-          Yeni şifre
-          <input name="password" type="password" required minLength="8" maxLength="128" autoComplete="new-password" />
-        </label>
-        <label>
-          Yeni şifre (tekrar)
-          <input name="password2" type="password" required minLength="8" maxLength="128" autoComplete="new-password" />
-        </label>
-        <button className="primary" disabled={busy}>
-          {busy ? "Lütfen bekleyin…" : "Şifreyi güncelle"}
-        </button>
-      </form>
-    </>
-  );
 }
 
 /* Hesabım: ad, e-posta ve şifre değiştirme (madde 32). */
@@ -1815,11 +1691,11 @@ function ProfileForm({ user, setUser, notify }) {
         </label>
         <label>
           Yeni şifre
-          <input name="newPassword" type="password" required minLength="8" maxLength="128" autoComplete="new-password" />
+          <input name="newPassword" type="password" required minLength="8" maxLength="72" autoComplete="new-password" />
         </label>
         <label>
           Yeni şifre (tekrar)
-          <input name="newPassword2" type="password" required minLength="8" maxLength="128" autoComplete="new-password" />
+          <input name="newPassword2" type="password" required minLength="8" maxLength="72" autoComplete="new-password" />
         </label>
         <button className="secondary" disabled={busy}>Şifreyi değiştir</button>
       </form>
@@ -1827,63 +1703,8 @@ function ProfileForm({ user, setUser, notify }) {
   );
 }
 
-/* Türkçe harf esnek arama: "sezlong" → "Şezlong", "SANDALYE" → "sandalye". */
-const fold = (v) =>
-  String(v || "")
-    .toLocaleLowerCase("tr")
-    .replace(/[ıi̇]/g, "i")
-    .replace(/ş/g, "s")
-    .replace(/ğ/g, "g")
-    .replace(/ü/g, "u")
-    .replace(/ö/g, "o")
-    .replace(/ç/g, "c")
-    .replace(/â/g, "a")
-    .replace(/î/g, "i")
-    .replace(/û/g, "u");
-
-/* Seçilen renge ait görsel (madde 3): yöneticinin o renge bağladığı
-   fotoğraf; yoksa temsili 3D modelli ürünlerde modelin o renkteki görüntüsü;
-   ikisi de yoksa ürünün kapak fotoğrafı. */
-const builtinKind = (p) => p?.model3dUrl?.match(/^builtin:(chair|sofa|table|lounger)$/)?.[1];
-function useColorImage(p, hex) {
-  const opts = p?.colorOptions || [];
-  const opt = hex ? opts.find((c) => c.hex === hex) : null;
-  const isDefault = !opt || opt.hex === opts[0]?.hex;
-  const kind = builtinKind(p);
-  const ownPhoto = p?.image || p?.images?.[0];
-  const seedRender = typeof p?.image === "string" && p.image.startsWith("/images/product-");
-  const [render, setRender] = useState(null);
-  const want = !opt?.image && !isDefault && kind && seedRender ? opt.hex : null;
-  useEffect(() => {
-    let live = true;
-    setRender(null);
-    if (!want) return;
-    import("./snapshot.js")
-      .then((m) => live && setRender(m.snapshot(kind, want, 640)))
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [want, kind]);
-  if (opt?.image) return opt.image;
-  if (want && render) return render;
-  return ownPhoto || PLACEHOLDER_IMG;
-}
-function ColorImage({ p, hex, ...rest }) {
-  const src = useColorImage(p, hex);
-  return <img src={src} {...rest} />;
-}
-
 /* Ürün detayı: ölçü ve malzeme bilgisi (madde 10). */
-const KIND_MATERIAL = {
-  chair: "Bambu iskelet, dış mekâna dayanıklı kumaş minder",
-  sofa: "Bambu iskelet, çıkarılabilir kılıflı dış mekân minderleri",
-  table: "Bambu iskelet, çıtalı masif ahşap tabla",
-  lounger: "Bambu iskelet, ayarlanabilir sırt, dış mekân minderi",
-};
 function ProductSpecs({ p }) {
-  const kind = builtinKind(p);
-  const material = p.material?.trim() || KIND_MATERIAL[kind] || "Bambu ve doğal ahşap";
   const dims = [p.widthCm, p.depthCm, p.heightCm].every((v) => Number.isFinite(v) && v > 0)
     ? `${p.widthCm} × ${p.depthCm} × ${p.heightCm} cm`
     : [p.widthCm, p.depthCm].every((v) => Number.isFinite(v) && v > 0)
@@ -1898,7 +1719,7 @@ function ProductSpecs({ p }) {
         </>
       )}
       <dt>Malzeme</dt>
-      <dd>{material}</dd>
+      <dd>{materialOf(p)}</dd>
     </dl>
   );
 }
@@ -1922,49 +1743,6 @@ function CopyLink({ id, notify }) {
     >
       🔗 Ürün bağlantısını kopyala
     </a>
-  );
-}
-
-/* Ürün detayı: kapak fotoğrafı ve diğer fotoğrafların küçük resimleri.
-   İlk görsel seçilen renge göre değişir. */
-function Gallery({ p, hex }) {
-  const colorSrc = useColorImage(p, hex);
-  const base = p.images?.length ? p.images : [p.image];
-  const photos = [colorSrc, ...base.filter((x) => x !== colorSrc && x !== p.image && x !== base[0])];
-  const [i, setI] = useState(0);
-  useEffect(() => setI(0), [colorSrc]);
-  const go = (d) => setI((i + d + photos.length) % photos.length);
-  return (
-    <div className="gallery">
-      <div className="gallery-main">
-        <img className="detail-image" src={photos[i]} alt={`${p.name} – ${i + 1}. fotoğraf`} />
-        {photos.length > 1 && (
-          <>
-            <button className="gallery-nav prev" onClick={() => go(-1)} aria-label="Önceki fotoğraf">
-              ‹
-            </button>
-            <button className="gallery-nav next" onClick={() => go(1)} aria-label="Sonraki fotoğraf">
-              ›
-            </button>
-          </>
-        )}
-      </div>
-      {photos.length > 1 && (
-        <div className="gallery-thumbs">
-          {photos.map((src, j) => (
-            <button
-              key={j + src.slice(-40)}
-              className={j === i ? "active" : ""}
-              onClick={() => setI(j)}
-              aria-label={`${j + 1}. fotoğraf`}
-              aria-current={j === i}
-            >
-              <img src={src} alt="" loading="lazy" />
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
   );
 }
 
