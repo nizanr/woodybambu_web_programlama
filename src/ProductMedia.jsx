@@ -14,20 +14,24 @@ export function useMediaConfig() {
   return config;
 }
 
+const imageLoads = (src) =>
+  new Promise((resolve) => {
+    const img = new Image();
+    const timer = setTimeout(() => resolve(false), 10000);
+    img.onload = () => (clearTimeout(timer), resolve(img.naturalWidth > 0));
+    img.onerror = () => (clearTimeout(timer), resolve(false));
+    img.src = src;
+  });
+
 export function ImagesField({ images, setImages, config, notify }) {
   const [busy, setBusy] = useState(0);
   const [url, setUrl] = useState("");
+  const [checking, setChecking] = useState(false);
   const max = config.maxImages || 8;
   const move = (i, d) => {
     const next = [...images];
     [next[i], next[i + d]] = [next[i + d], next[i]];
     setImages(next);
-  };
-  const add = (list) => {
-    const merged = [...images];
-    for (const u of list) if (!merged.includes(u) && merged.length < max) merged.push(u);
-    setImages(merged);
-    return merged;
   };
   const onFiles = async (files) => {
     const room = max - images.length;
@@ -109,13 +113,18 @@ export function ImagesField({ images, setImages, config, notify }) {
           />
           <button
             type="button"
-            disabled={!/^(https:\/\/\S+|\/images\/[\w-]+\.(png|jpg|webp))$/.test(url.trim())}
-            onClick={() => {
-              add([url.trim()]);
+            disabled={checking || !/^(https:\/\/\S+|\/images\/[\w-]+\.(png|jpg|webp))$/.test(url.trim())}
+            onClick={async () => {
+              // Açılmayan adres ürün fotoğrafı olarak eklenmez.
+              setChecking(true);
+              const ok = await imageLoads(url.trim());
+              setChecking(false);
+              if (!ok) return notify("Bu adreste görüntülenebilir bir fotoğraf bulunamadı.");
+              setImages((cur) => (cur.includes(url.trim()) ? cur : [...cur, url.trim()].slice(0, max)));
               setUrl("");
             }}
           >
-            Ekle
+            {checking ? "Denetleniyor…" : "Ekle"}
           </button>
         </div>
       )}
