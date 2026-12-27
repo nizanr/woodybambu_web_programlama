@@ -29,7 +29,12 @@ export const TR_COLORS = [
   ["Petrol mavisi", "#2f5d62"],
   ["Gök mavisi", "#8fb3c9"],
   ["Lacivert", "#283a5b"],
+  ["Lacivert", "#1b2a6b"],
+  ["Lacivert", "#000080"],
   ["Lavanta", "#a99cc4"],
+  ["Mor", "#6f4a94"],
+  ["Koyu mor", "#3a2450"],
+  ["Mürdüm", "#5b2c4a"],
   ["Gül kurusu", "#c3998f"],
   ["Pudra", "#e5c4bd"],
   ["Bordo", "#6d2a32"],
@@ -55,6 +60,38 @@ const lab = (hex) => {
 };
 const PALETTE = TR_COLORS.map(([name, hex]) => ({ name, lab: lab(hex) }));
 const cache = new Map();
+
+/** Listede mor yokken koyu mor renklere otomatik "Lacivert" yazılmıştı. Kırmızısı
+    yeşilinden belirgin fazla olan ton lacivert değil mordur; adı yeniden bulunur. */
+export function misnamed(name, hex) {
+  if (name !== "Lacivert" || !HEX.test(hex)) return false;
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return r > g * 1.15 && r > b * 0.5;
+}
+
+/** Aynı üründe aynı adı alan farklı tonları ayırır: "Zeytin yeşili" iki kez
+    geçiyorsa açık olan "Açık zeytin yeşili", koyu olan "Koyu zeytin yeşili" olur. */
+export function distinctColorNames(list) {
+  const key = (c) => c.name.toLocaleLowerCase("tr");
+  const groups = new Map();
+  for (const c of list) groups.set(key(c), [...(groups.get(key(c)) || []), c]);
+  const taken = new Set([...groups].filter(([, g]) => g.length === 1).map(([k]) => k));
+  const names = new Map();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const sorted = [...group].sort((a, b) => lab(b.hex)[0] - lab(a.hex)[0]);
+    sorted.forEach((c, i) => {
+      const lower = c.name.charAt(0).toLocaleLowerCase("tr") + c.name.slice(1);
+      const plain = !/^(açık|koyu) /i.test(c.name);
+      let name =
+        plain && i === 0 ? "Açık " + lower : plain && i === sorted.length - 1 ? "Koyu " + lower : `${c.name} ${i + 1}`;
+      for (let n = i + 1; taken.has(name.toLocaleLowerCase("tr")); n++) name = `${c.name} ${n}`;
+      taken.add(name.toLocaleLowerCase("tr"));
+      names.set(c, name);
+    });
+  }
+  return list.map((c) => (names.has(c) ? { ...c, name: names.get(c) } : c));
+}
 
 /** "#b79b77" → "Doğal ahşap" */
 export function turkishColorName(hex) {

@@ -23,7 +23,13 @@ import { testUri, stopMemory } from "./helpers/mongo.js";
 
 let uri, app, user, other, manager, admin, guest, p, chairs, order;
 const PASS = "TestPass123!";
-const ADDRESS = "Test sokak 12, Kadıköy/İstanbul";
+const ADDRESS = {
+  fullName: "Test Kullanıcı",
+  phone: "0532 123 45 67",
+  city: "İstanbul",
+  district: "Kadıköy",
+  line: "Test sokak No: 12 D: 3",
+};
 const login = (agent, email) =>
   agent.post("/api/auth/login").send({ email, password: PASS }).expect(200);
 const checkout = (agent, extra = {}) =>
@@ -148,7 +154,7 @@ test("TC-02: inactive product detail is visible but cannot be added to cart", as
     .post("/api/orders")
     .send({ items: [{ id: passive.id, quantity: 1 }], address: ADDRESS, acceptTerms: true })
     .expect(409);
-  assert.equal(o.body.error, MSG.VAL004);
+  assert.equal(o.body.error, "Pasif masa: " + MSG.VAL004);
 });
 
 /* ─── Sepet ─── */
@@ -324,7 +330,7 @@ test("TC-12: concurrent payments for the last unit sell at most once", async () 
   assert.equal((await Product.findById(last.id)).stock, 0);
   // Stok bittikten sonra ödeme başlatma engellenir (FR-017).
   const blocked = await checkout(user, { items: [{ id: last.id, quantity: 1 }] }).expect(409);
-  assert.equal(blocked.body.error, MSG.VAL004);
+  assert.equal(blocked.body.error, "Son ürün: " + MSG.VAL004);
 });
 test("TC-09 / TC-11: iyzico result verified on server; failure and spoofed return never mark paid", async () => {
   process.env.APP_URL = "https://test.example";

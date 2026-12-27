@@ -3,7 +3,7 @@
    Eşleme CIELAB uzayında en küçük ΔE ile yapılır; sonuç temsilidir,
    ekran rengi fiziksel Pantone kartelasıyla birebir aynı olmayabilir. */
 import { getNearestPantone } from "pantone-tcx";
-import { turkishColorName } from "./colorNames.js";
+import { distinctColorNames, misnamed, turkishColorName } from "./colorNames.js";
 
 const HEX = /^#[0-9a-f]{6}$/;
 const cache = new Map();
@@ -29,7 +29,7 @@ export function displayColorName(c) {
   const hex = String(c?.hex || "").toLowerCase();
   const name = typeof c?.name === "string" ? c.name.trim() : "";
   const pt = pantoneOf(hex);
-  if (name && name !== pt?.name && name.toLowerCase() !== hex) return name;
+  if (name && name !== pt?.name && name.toLowerCase() !== hex && !misnamed(name, hex)) return name;
   return turkishColorName(hex) || name || hex;
 }
 
@@ -50,5 +50,5 @@ export function withPantone(c) {
     ürünün model rengi tek seçenek olarak (Pantone adıyla) kullanılır. */
 export function colorOptions(p) {
   const list = p?.colors?.length ? p.colors : p?.color ? [{ hex: p.color }] : [];
-  return list.filter((c) => c && typeof c.hex === "string").map(withPantone);
+  return distinctColorNames(list.filter((c) => c && typeof c.hex === "string").map(withPantone));
 }

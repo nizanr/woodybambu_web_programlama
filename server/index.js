@@ -14,9 +14,12 @@ await seedDemoStaff();
 const app = createApp(uri);
 if (process.env.NODE_ENV === "production") {
   app.use(express.static("dist"));
-  app.get("/{*path}", (req, res) =>
-    res.sendFile(process.cwd() + "/dist/index.html"),
-  );
+  // Uygulamanın tek adresi "/"dir (sayfalar ?sayfa= ile açılır). Diğer adresler
+  // 404 döner: dosyalarda düz metin, sayfalarda sitenin "bulunamadı" ekranı.
+  app.get("/{*path}", (req, res) => {
+    if (/\.\w+$/.test(req.path)) return res.status(404).type("text").send("Bulunamadı");
+    res.status(404).sendFile(process.cwd() + "/dist/index.html");
+  });
 } else {
   const { createServer } = await import("vite");
   const vite = await createServer({
