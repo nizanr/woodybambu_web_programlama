@@ -94,13 +94,14 @@ function Plan({ balcony, option }) {
   );
 }
 
-export default function Balcony({ api, products, onPreview, onDetail }) {
+export default function Balcony({ api, products, previewOn, onPreview, onDetail }) {
   const [width, setWidth] = useState("");
   const [depth, setDepth] = useState("");
   const [result, setResult] = useState(null);
   const [selected, setSelected] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [openSet, setOpenSet] = useState(null);
 
   const full = (lean) => products.find((p) => p._id === lean._id) || lean;
   const LETTER = { table: "M", chair: "S", sofa: "K", lounger: "Ş" };
@@ -169,16 +170,20 @@ export default function Balcony({ api, products, onPreview, onDetail }) {
     setDepth(String(p.d));
     run(p.w, p.d);
   };
+  // Ölçü değiştiyse ekrandaki öneriler eski ölçüye aittir.
+  const stale =
+    Boolean(result) && (Number(width) !== result.balcony.width || Number(depth) !== result.balcony.depth);
   const options = result ? [...result.sets, ...result.items] : [];
 
-  const Card = ({ o }) => {
+  const card = (o, key) => {
     const isSet = !!o.items;
     const lead = full(isSet ? o.items[0].product : o.product);
     return (
-      <li className={"balcony-option" + (o === selected ? " selected" : "")}>
+      <li key={key} className={"balcony-option" + (o === selected ? " selected" : "")}>
         <button
           className="balcony-pick"
           aria-pressed={o === selected}
+          disabled={stale}
           onClick={() => setSelected(o)}
         >
           <strong>{isSet ? o.title : o.product.name}</strong>
@@ -193,15 +198,42 @@ export default function Balcony({ api, products, onPreview, onDetail }) {
           </span>
         </button>
         <div className="balcony-actions">
-          {lead.model3dUrl && (
-            <button className="text-btn" onClick={() => onPreview(lead, isSet ? setPieces(o) : null)}>
+          {previewOn && lead.model3dUrl && (
+            <button
+              className="text-btn"
+              disabled={stale}
+              onClick={() => onPreview(lead, isSet ? setPieces(o) : null)}
+            >
               {isSet ? "Takımı 3D gör" : "Bahçede Gör"}
             </button>
           )}
-          <button className="text-btn" onClick={() => onDetail(lead)}>
-            İncele
+          <button
+            className="text-btn"
+            disabled={stale}
+            aria-expanded={isSet ? openSet === o : undefined}
+            onClick={() => (isSet ? setOpenSet(openSet === o ? null : o) : onDetail(lead))}
+          >
+            {isSet ? "Takımın içindekiler" : "İncele"}
           </button>
         </div>
+        {isSet && openSet === o && !stale && (
+          <ul className="balcony-set">
+            {o.items.map((i) => (
+              <li key={i.product._id}>
+                <button className="text-btn" onClick={() => onDetail(full(i.product))}>
+                  {i.product.name}
+                </button>
+                <span>
+                  {i.qty} × {money(i.product.price)} = {money(i.qty * i.product.price)}
+                </span>
+              </li>
+            ))}
+            <li>
+              <strong>Takım toplamı</strong>
+              <strong>{money(o.total)}</strong>
+            </li>
+          </ul>
+        )}
       </li>
     );
   };
@@ -275,7 +307,13 @@ export default function Balcony({ api, products, onPreview, onDetail }) {
         </p>
       </form>
       {result && (
-        <div className="balcony-result">
+        <div className={"balcony-result" + (stale ? " stale" : "")}>
+          {stale && (
+            <p className="balcony-stale" role="status">
+              Ölçüyü değiştirdiniz. Bu öneriler {result.balcony.width}×{result.balcony.depth} cm içindir; yenilemek
+              için “Önerileri göster”e basın.
+            </p>
+          )}
           <Plan balcony={result.balcony} option={selected} />
           <div className="balcony-list">
             {!options.length ? (
@@ -289,9 +327,7 @@ export default function Balcony({ api, products, onPreview, onDetail }) {
                   <>
                     <h3>Takım önerileri</h3>
                     <ul>
-                      {result.sets.map((o) => (
-                        <Card key={"s" + o.title} o={o} />
-                      ))}
+                      {result.sets.map((o) => card(o, "s" + o.title))}
                     </ul>
                   </>
                 )}
@@ -299,9 +335,7 @@ export default function Balcony({ api, products, onPreview, onDetail }) {
                   <>
                     <h3>Tek tek sığan ürünler</h3>
                     <ul>
-                      {result.items.map((o) => (
-                        <Card key={"i" + o.product._id} o={o} />
-                      ))}
+                      {result.items.map((o) => card(o, "i" + o.product._id))}
                     </ul>
                   </>
                 )}

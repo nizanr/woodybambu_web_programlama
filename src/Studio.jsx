@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
-import { VAL, money } from "./util.js";
+import { VAL, istanbulDate, money } from "./util.js";
 import { buildBuiltin } from "./models3d.js";
 import { buildEnvironment } from "./environment.js";
 import { sizeOf } from "../server/balcony.js";
@@ -41,6 +41,26 @@ const readable = (url) =>
 const UNIT = 2;
 
 const FLOOR = -0.85;
+/* Kamera: dar ekranda görüş açısı genişler, sahnenin yanları kesilmez. */
+const CAMERA_Z = 8,
+  CAMERA_Y = 3,
+  BASE_FOV = 38,
+  BASE_ASPECT = 1.3;
+const fovFor = (aspect) =>
+  aspect >= BASE_ASPECT
+    ? BASE_FOV
+    : Math.min(80, (2 * Math.atan((Math.tan((BASE_FOV * Math.PI) / 360) * BASE_ASPECT) / aspect) * 180) / Math.PI);
+/* Aynı üründen birkaç tane olduğunda bilgi isteği ve model bir kez hazırlanır,
+   diğerleri kopyadır (7 parçalı takım 5 saniye hedefini aşıyordu). */
+const modelCache = new Map();
+const cachedModel = async (key, build) => {
+  if (!modelCache.has(key)) {
+    if (modelCache.size > 40) modelCache.clear();
+    modelCache.set(key, Promise.resolve().then(build));
+    modelCache.get(key).catch(() => modelCache.delete(key));
+  }
+  return (await modelCache.get(key)).clone(true);
+};
 /* Varsayılan bahçe fotoğrafı: Josh Lemmon, Unsplash (Unsplash Lisansı, ücretsiz kullanım).
    https://unsplash.com/photos/backyard-with-wooden-fence-and-house-GFAm_bzlU48 */
 const DEFAULT_BG = "/images/studio-garden.jpg";
@@ -83,6 +103,7 @@ export default function Studio({
   onLoginRequest,
   settings,
   cartItems = [],
+  draft,
 }) {
   const host = useRef(),
     sceneRef = useRef(null),
@@ -115,7 +136,9 @@ export default function Studio({
 
   // Sahnedeki ürünler. Balkon önerisinden gelen takım plan konumlarıyla açılır.
   const [pieces, setPieces] = useState(() =>
-    initialPieces?.length
+    draft
+      ? draft.pieces
+      : initialPieces?.length
       ? initialPieces.map((ip) =>
           makePiece(ip.product, {
             x: ((ip.xCm || 0) / 100) * UNIT,
@@ -126,25 +149,32 @@ export default function Studio({
       : [makePiece(initial)],
   );
   // "all" → tüm sahne birlikte taşınır/ölçeklenir; aksi halde seçili ürün.
-  const [active, setActive] = useState("all"),
-    [group, setGroup] = useState(() => ({
+  const [active, setActive] = useState(draft?.active || "all"),
+    [group, setGroup] = useState(() => draft?.group || {
       x: 0,
       y: 0,
       rotation: 0,
       scale: initialPieces?.length > 1 ? 0.8 : 1,
-    })),
-    [photo, setPhoto] = useState(null),
+    }),
+    // file: cihazdan seçilen fotoğraf; blob: kayıtlı yerleşimden gelen fotoğraf.
+    [photo, setPhoto] = useState(() => {
+      const source = draft?.photo && (draft.photo.file || draft.photo.blob);
+      return source ? { ...draft.photo, url: URL.createObjectURL(source) } : null;
+    }),
     // Kullanıcı fotoğraf yüklemediğinde gösterilen gerçek bahçe fotoğrafı.
     // Yüklenemezse kodla çizilen 3D veranda yedek olarak kullanılır.
     [defaultBgOk, setDefaultBgOk] = useState(true),
-    [name, setName] = useState("Bahçem"),
+    [name, setName] = useState(draft?.name || "Bahçem"),
     [saved, setSaved] = useState([]),
-    [savePhoto, setSavePhoto] = useState(false),
+    // Açılmış kayıt: kaydederken yeni kayıt yerine bu güncellenebilir.
+    [designId, setDesignId] = useState(draft?.designId || null),
+    [savePhoto, setSavePhoto] = useState(draft?.savePhoto || false),
     [status, setStatus] = useState("loading"),
     [loadMs, setLoadMs] = useState(null),
     [addId, setAddId] = useState(""),
     [busy, setBusy] = useState(false);
   const canSave = preview.saveLayoutEnabled && ["customer", "admin"].includes(user?.role);
+  const askLogin = () => onLoginRequest({ pieces, active, group, photo, name, designId, savePhoto });
   const canBuy = !user || ["customer", "admin"].includes(user.role);
   const multi = pieces.length > 1;
   // Seçim: "all", tek ürün anahtarı ya da "g:k1,k2" (aynı ürün/renk/boyut grubu).
@@ -183,8 +213,8 @@ export default function Studio({
       return;
     }
     const scene = new THREE.Scene(),
-      camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
-    camera.position.set(0, 3, 8);
+      camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.1, 100);
+    camera.position.set(0, CAMERA_Y, CAMERA_Z);
     camera.lookAt(0, 0, 0);
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     // Bambu ve kumaş tonlarının fotoğrafla daha doğal karışması için.
@@ -224,6 +254,7 @@ export default function Studio({
       if (!width || !height) return;
       renderer.setSize(width, height);
       camera.aspect = width / height;
+      camera.fov = fovFor(camera.aspect);
       camera.updateProjectionMatrix();
     });
     resize.observe(el);
@@ -265,19 +296,26 @@ export default function Studio({
     let cancelled = false;
     const started = performance.now();
     setStatus("loading");
+    const infos = new Map();
+    const infoOf = (id) => {
+      if (!infos.has(id)) infos.set(id, api("/api/preview/" + id));
+      return infos.get(id);
+    };
     Promise.all(
       todo.map(async (pc) => {
         let info;
         try {
           // Ürün yayında ve 3D modeli tanımlı mı? (VAL-018)
-          info = await api("/api/preview/" + pc.productId);
+          info = await infoOf(pc.productId);
         } catch (e) {
           return { pc, error: e.message };
         }
         try {
-          const model = info.model3dUrl.startsWith("builtin:")
-            ? buildBuiltin(info.model3dUrl.slice(8), pc.color || info.color)
-            : await loadGltf(info.model3dUrl, Math.max(preview.loadTargetSec, 1) * 2000);
+          const url = info.model3dUrl,
+            color = pc.color || info.color;
+          const model = url.startsWith("builtin:")
+            ? await cachedModel(url + "|" + color, () => buildBuiltin(url.slice(8), color))
+            : await cachedModel(url, () => loadGltf(url, Math.max(preview.loadTargetSec, 1) * 2000));
           return { pc, ...normalize(model, productOf(pc.productId) || info) };
         } catch {
           return { pc, error: VAL.VAL018 };
@@ -394,6 +432,13 @@ export default function Studio({
       ps.map((p) => (keys.includes(p.key) ? { ...p, ...(typeof upd === "function" ? upd(p) : upd) } : p)),
     );
   };
+  /* Bir pikselin sahnedeki karşılığı: ürün parmağın/farenin altında kalır. */
+  const unitsPerPixel = () => {
+    const camera = viewRef.current?.camera,
+      height = host.current?.clientHeight;
+    if (!camera || !height) return 1 / 90;
+    return (2 * Math.hypot(CAMERA_Y, CAMERA_Z) * Math.tan(rad(camera.fov) / 2)) / height;
+  };
   /* Ekrandaki kaydırmayı hedefe uygular: tüm sahne ekran düzleminde,
      tek ürün zeminde (sahnenin dönüşü ve ölçeği hesaba katılarak) taşınır. */
   const moveBy = (key, base, dx, dy) => {
@@ -469,8 +514,10 @@ export default function Studio({
     const g = gesture.current;
     if (!g) return;
     const pts = [...pointers.current.values()];
-    if (g.kind === "drag" && pts.length === 1)
-      moveBy(g.key, g.v, (pts[0].x - g.x) / 90, -(pts[0].y - g.y) / 90);
+    if (g.kind === "drag" && pts.length === 1) {
+      const u = unitsPerPixel();
+      moveBy(g.key, g.v, (pts[0].x - g.x) * u, -(pts[0].y - g.y) * u);
+    }
     if (g.kind === "pinch" && pts.length >= 2) {
       const [a, b] = pts;
       const dist = Math.hypot(b.x - a.x, b.y - a.y);
@@ -526,16 +573,33 @@ export default function Studio({
 
   /* Sahneye ürün ekleme / çıkarma / değiştirme. */
   const stockNote = (p) =>
-    inCart(p._id)
+    !p.stock
+      ? `${p.name}: bu ürün şu anda stokta yok.`
+      : inCart(p._id)
       ? `${p.name}: sepetinizde ${inCart(p._id)} adet var, stokta toplam ${p.stock} adet. En fazla ${roomFor(p)} adet daha ekleyebilirsiniz.`
       : `${p.name}: bu üründen en fazla ${p.stock} adet alabilirsiniz.`;
+  const GAP = 0.2, // ürünler arası boşluk (10 cm)
+    VISIBLE_HALF = 3.4;
+  const halfWidth = (pc) => {
+    const real = sizeOf(productOf(pc.productId) || {}) || { w: 60, d: 60 };
+    const a = rad(pc.rotation);
+    const w = Math.abs(real.w * Math.cos(a)) + Math.abs(real.d * Math.sin(a));
+    return ((w / 100) * UNIT * pc.scale) / 2;
+  };
   const addPiece = (p) => {
     if (!p) return;
     if (pieces.length >= 12) return notify("Sahneye en fazla 12 ürün ekleyebilirsiniz.");
     if (sceneCount(p._id) >= roomFor(p)) return notify(stockNote(p));
-    const n = pieces.length;
-    const pc = makePiece(p, { x: clamp(((n % 3) - 1) * 1.6, -20, 20), z: 0.8 + Math.floor(n / 3) * 0.8 });
+    // Yeni ürün, gerçek genişliğiyle, sahnenin daha boş kalan yanına konur.
+    const half = halfWidth({ productId: p._id, rotation: 0, scale: 1 });
+    const right = Math.max(...pieces.map((x) => x.x + halfWidth(x))),
+      left = Math.min(...pieces.map((x) => x.x - halfWidth(x)));
+    const x = right <= -left ? right + GAP + half : left - GAP - half;
+    const pc = makePiece(p, { x: clamp(x, -20, 20) });
     setPieces([...pieces, pc]);
+    // Sahne genişleyince hepsi görünecek kadar küçülür.
+    const reach = Math.max(right, -left, Math.abs(pc.x) + half);
+    setGroup((g) => ({ ...g, scale: Math.max(0.2, Math.min(g.scale, +(VISIBLE_HALF / reach).toFixed(2))) }));
     setActive(pc.key);
   };
   const removeKeys = (keys) => {
@@ -564,8 +628,7 @@ export default function Studio({
     const rp = productOf(r.productId);
     if (rp && sceneCount(rp._id) >= roomFor(rp)) return notify(stockNote(rp));
     const last = pieces.find((p) => p.key === r.keys[r.keys.length - 1]);
-    const real = sizeOf(productOf(last.productId));
-    const step = ((real ? real.w : 60) / 100) * UNIT * last.scale + 0.15;
+    const step = 2 * halfWidth(last) + GAP;
     const pc = { ...last, key: newKey(), x: clamp(last.x + step, -20, 20) };
     setPieces([...pieces, pc]);
     setActive("g:" + [...r.keys, pc.key].join(","));
@@ -612,13 +675,19 @@ export default function Studio({
     link.click();
   };
 
-  const saveLayout = async () => {
+  /* asNew: açık kaydı güncellemek yerine yeni kayıt oluşturur. */
+  const saveLayout = async (asNew) => {
+    const target = !asNew && saved.find((d) => d._id === designId);
+    const withPhoto = savePhoto && Boolean(photo?.file);
+    // Kayıttaki fotoğraf sahnede artık yoksa kayıttan da çıkarılır.
+    const dropPhoto = Boolean(target?.photoRef) && photo?.savedIn !== target._id && !withPhoto;
     setBusy(true);
     try {
-      const d = await api("/api/designs", {
-        method: "POST",
+      const d = await api("/api/designs" + (target ? "/" + target._id : ""), {
+        method: target ? "PUT" : "POST",
         body: JSON.stringify({
           name,
+          ...(dropPhoto ? { dropPhoto } : {}),
           x: +group.x.toFixed(3),
           y: +group.y.toFixed(3),
           scale: group.scale,
@@ -634,7 +703,7 @@ export default function Studio({
         }),
       });
       let final = d;
-      if (savePhoto && photo?.file) {
+      if (withPhoto) {
         const r = await fetch(`/api/designs/${d._id}/photo`, {
           method: "PUT",
           headers: { "Content-Type": photo.file.type },
@@ -644,11 +713,17 @@ export default function Studio({
         if (!r.ok) notify(body.error || VAL.VAL017);
         else final = body;
       }
-      setSaved([final, ...saved]);
+      setSaved([final, ...saved.filter((x) => x._id !== final._id)]);
+      setDesignId(final._id);
       notify(
-        savePhoto && final.photoRef
-          ? "Yerleşim ve fotoğraf hesabınıza kaydedildi."
-          : "Yerleşim kaydedildi. Fotoğraf cihazınızda kalır.",
+        (target ? "Yerleşim güncellendi." : "Yerleşim kaydedildi.") +
+          (withPhoto && final.photoRef
+            ? " Fotoğraf da hesabınıza kaydedildi."
+            : dropPhoto
+              ? " Eski fotoğraf kayıttan çıkarıldı."
+              : photo?.file
+                ? " Fotoğraf cihazınızda kalır."
+                : ""),
       );
     } catch (e) {
       notify(e.message);
@@ -685,21 +760,28 @@ export default function Studio({
         : { x: d.x, y: d.y, scale: d.scale, rotation: d.rotation },
     );
     setName(d.name);
+    setDesignId(d._id);
+    // Fotoğrafsız kayıt açılınca önceki yerleşimin fotoğrafı ekranda kalmaz.
+    setPhoto(null);
+    setSavePhoto(false);
     if (d.photoRef) {
       try {
         const r = await fetch(`/api/designs/${d._id}/photo`);
         if (!r.ok) throw Error();
         const blob = await r.blob();
-        setPhoto({ url: URL.createObjectURL(blob), file: null });
+        setPhoto({ url: URL.createObjectURL(blob), file: null, blob, savedIn: d._id });
       } catch {
         notify(VAL.VAL017);
       }
     }
   };
   const removeSaved = async (d) => {
+    if (!confirm(`“${d.name}” yerleşimi silinsin mi?`)) return;
     try {
       await api("/api/designs/" + d._id, { method: "DELETE" });
       setSaved(saved.filter((x) => x._id !== d._id));
+      if (designId === d._id) setDesignId(null);
+      notify("Yerleşim silindi");
     } catch (e) {
       notify(e.message);
     }
@@ -784,7 +866,7 @@ export default function Studio({
                 Tarayıcınız 3D görüntülemeyi desteklemiyor. Ürünü yine de sepete ekleyebilirsiniz.
               </span>
             )}
-            <span className="scene-note">
+            {status !== "nowebgl" && <span className="scene-note">
               {touch
                 ? multi
                   ? "Ürüne dokunup sürükleyin · boş alanı sürükleyip tüm sahneyi taşıyın · iki parmakla büyütün/döndürün"
@@ -792,7 +874,7 @@ export default function Studio({
                 : multi
                   ? "Ürünü fareyle sürükleyin · boş alanı sürükleyip tüm sahneyi taşıyın · tekerlekle ölçekleyin · klavye: T ürün seç, oklar, Q/E, +/−, Sil"
                   : "Fareyle sürükleyerek taşıyın · tekerlekle ölçekleyin · klavye: oklar, Q/E, +/−"}
-            </span>
+            </span>}
           </div>
           <aside>
             <div className="scene-pieces">
@@ -809,7 +891,10 @@ export default function Studio({
               {rows.map((r) => {
                 const p = productOf(r.productId);
                 const opts = optionsOf(p);
-                const picked = r.keys.filter((k) => selectedKeys.includes(k)).length;
+                const pickedKeys = r.keys.filter((k) => selectedKeys.includes(k));
+                const picked = pickedKeys.length;
+                // Gruptan tek parça seçiliyse renk yalnızca ona uygulanır.
+                const paintKeys = picked ? pickedKeys : r.keys;
                 return (
                   <div className={"piece-row" + (picked ? " on" : "")} key={r.gk}>
                     <button
@@ -840,7 +925,7 @@ export default function Studio({
                             aria-label={c.name}
                             aria-pressed={c.hex === r.color}
                             onClick={() =>
-                              setPieces((ps) => ps.map((x) => (r.keys.includes(x.key) ? { ...x, color: c.hex } : x)))
+                              setPieces((ps) => ps.map((x) => (paintKeys.includes(x.key) ? { ...x, color: c.hex } : x)))
                             }
                           />
                         ))}
@@ -882,8 +967,8 @@ export default function Studio({
                 <select value={addId} onChange={(e) => setAddId(e.target.value)} aria-label="Sahneye eklenecek ürün">
                   <option value="">Ürün seç…</option>
                   {candidates.map((p) => (
-                    <option key={p._id} value={p._id}>
-                      {p.name} · {money(p.price)}
+                    <option key={p._id} value={p._id} disabled={!p.stock}>
+                      {p.name} · {p.stock ? money(p.price) : "Tükendi"}
                     </option>
                   ))}
                 </select>
@@ -899,7 +984,7 @@ export default function Studio({
                 </button>
               </div>
             </div>
-            <div className="studio-adjust">
+            {status !== "nowebgl" && <div className="studio-adjust">
               <strong className="target-label">Ayarlanan: {targetLabel}</strong>
               <label>
                 Boyut · {tv.scale.toFixed(2)}×
@@ -936,6 +1021,7 @@ export default function Studio({
                     {candidates.map((p) => (
                       <option key={p._id} value={p._id}>
                         {p.name}
+                        {p.stock ? "" : " (Tükendi)"}
                       </option>
                     ))}
                   </select>
@@ -956,7 +1042,7 @@ export default function Studio({
                   Görüntüyü indir (PNG)
                 </button>
               </span>
-            </div>
+            </div>}
             <label className="upload">
               ↥ {photo ? "Fotoğrafı değiştir" : "Bahçe fotoğrafı yükle"}
               {/* Tarayıcının İngilizce "Choose File" düğmesi gizlenir; etiketin tamamı tıklanır (madde 24). */}
@@ -980,9 +1066,14 @@ export default function Studio({
                   placeholder="Tasarım adı"
                   onChange={(e) => setName(e.target.value)}
                 />
-                <button className="secondary" disabled={busy || !name.trim()} onClick={saveLayout}>
-                  Yerleşimi kaydet
+                <button className="secondary" disabled={busy || !name.trim()} onClick={() => saveLayout(false)}>
+                  {designId ? "Değişiklikleri kaydet" : "Yerleşimi kaydet"}
                 </button>
+                {designId && (
+                  <button className="text-btn save-new" disabled={busy || !name.trim()} onClick={() => saveLayout(true)}>
+                    Yeni yerleşim olarak kaydet
+                  </button>
+                )}
                 <label className="check">
                   <input
                     type="checkbox"
@@ -995,7 +1086,7 @@ export default function Studio({
               </div>
             )}
             {!user && preview.saveLayoutEnabled && (
-              <button className="secondary" onClick={onLoginRequest}>
+              <button className="secondary" onClick={askLogin}>
                 Yerleşimi kaydetmek için giriş yap
               </button>
             )}
@@ -1025,20 +1116,21 @@ export default function Studio({
                   className="primary"
                   disabled={!roomFor(single) || busy}
                   title={single.stock && !roomFor(single) ? stockNote(single) : undefined}
-                  onClick={() => onAddToCart(single, { color: pieces[0].color })}
+                  onClick={() => (user ? onAddToCart(single, { color: pieces[0].color }) : askLogin())}
                 >
                   {!single.stock ? VAL.VAL004 : roomFor(single) ? "Satın al · Sepete ekle" : "Stoktaki adetlerin hepsi sepetinizde"}
                 </button>
               ) : (
-                <button className="primary" disabled={busy || shortage.length > 0} onClick={buyAll}>
+                <button className="primary" disabled={busy || shortage.length > 0} onClick={user ? buyAll : askLogin}>
                   Sahnedekileri sepete ekle · {money(total)}
                 </button>
               ))}
             {saved.length > 0 && <strong>Kayıtlı yerleşimlerim</strong>}
             {saved.map((d) => (
-              <div className="saved-row" key={d._id}>
-                <button className="saved" onClick={() => openSaved(d)}>
+              <div className={"saved-row" + (d._id === designId ? " on" : "")} key={d._id}>
+                <button className="saved" aria-current={d._id === designId || undefined} onClick={() => openSaved(d)}>
                   {d.name} {d.photoRef ? "· 📷" : ""} ↗
+                  <small>{istanbulDate(d.updatedAt || d.createdAt)}</small>
                 </button>
                 <button
                   className="icon"
