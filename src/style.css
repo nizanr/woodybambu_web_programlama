@@ -2353,3 +2353,5 @@ label.check a { color: inherit; text-decoration: underline; }
 .swatches .swatch:disabled { opacity: 1; }
 .admin .color-row { display: flex; margin-top: 8px; }
 .admin .color-row input[type="color"] { flex: none; width: 56px; margin-top: 0; }
+/* Türkçe renk adının altında Pantone adı. */
+.swatch-name .swatch-pantone { display: block; }

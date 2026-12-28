@@ -678,7 +678,7 @@ export function createApp(uri, { paymentClient } = {}) {
           stock: p.stock,
           image: option?.image || p.image || p.images?.[0] || "",
           color: i.color,
-          colorName: option?.name,
+          colorName: option?.name, pantoneName: option?.pantoneName,
           isActive,
           // Satılamayan satır sepette görünür ama toplama ve siparişe girmez.
           available: isActive && p.stock > 0,

@@ -1115,7 +1115,7 @@ function App() {
                       }}
                       aria-label={p.name + " detayları"}
                     >
-                      <ColorImage p={p} hex={picked[p._id]} alt={p.name} loading="lazy" />
+                      <ColorImage p={p} hex={colorOf(p)} alt={p.name} loading="lazy" />
                     </button>
                     {p.popular && <span className="product-tag">ÇOK SEVİLEN</span>}
                     {["manager", "admin"].includes(user?.role) && (
@@ -1512,7 +1512,7 @@ function App() {
             )}
             {modal === "detail" && selected && (
               <>
-                <Gallery key={selected._id} p={selected} hex={picked[selected._id]} />
+                <Gallery key={selected._id} p={selected} hex={colorOf(selected)} />
                 <span className="eyebrow">{selected.category}</span>
                 <h2>{selected.name}</h2>
                 <p>{selected.description}</p>
@@ -1755,7 +1755,7 @@ function Swatches({ p, picked, setPicked, large }) {
   if (!list.length) return null;
   const current = (picked[p._id] || list[0].hex).toLowerCase();
   const sel = list.find((c) => c.hex === current) || list[0];
-  const label = (c) => c.name;
+  const label = (c) => (c.pantoneName ? `${c.name} · Pantone ${c.pantoneName}` : c.name);
   return (
     <span className={"swatches" + (large ? " large" : "")} role="group" aria-label="Renk seçenekleri">
       {list.map((c) => (
@@ -1777,6 +1777,12 @@ function Swatches({ p, picked, setPicked, large }) {
       <em className="swatch-name">
         {sel.name}
         {list.length > 1 && !large && <small> · {list.length} renk</small>}
+        {sel.pantoneName && (
+          <small className="swatch-pantone">
+            Pantone {sel.pantoneName}
+            {large && ` (${sel.pantone})`}
+          </small>
+        )}
       </em>
     </span>
   );

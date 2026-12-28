@@ -392,7 +392,7 @@ function ProductForm({ data, editing, sendOrThrow, notify, onSaved, onCancel }) 
           <strong>Renk seçenekleri ({colors.length}/8)</strong>
           <small className="muted">
             Müşteri bu renkler arasından seçim yapar. Ad boş bırakılırsa en yakın
-            Türkçe renk adı otomatik yazılır (Pantone kodu yalnızca burada görünür).
+            Türkçe renk adı otomatik yazılır (müşteri yanında Pantone adını da görür).
           </small>
           {colors.map((c, i) => {
             const pt = pantoneOf(c.hex);

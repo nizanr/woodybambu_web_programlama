@@ -806,6 +806,8 @@ test("product colors: unnamed colors get a Turkish name (Pantone code kept for s
   // Müşteri listesinde üç seçenek de görünür.
   const listed = (await guest.get("/api/products")).body.find((x) => x._id === r.body._id);
   assert.equal(listed.colorOptions.length, 3);
+  // Türkçe adın yanında gösterilecek Pantone adı, elle ad verilen renkte de gelir.
+  assert.deepEqual(listed.colorOptions.map((c) => c.pantoneName), ["Lark", "Cilantro", "Apple Cinnamon"]);
   // Aynı renk kodu iki kez eklenemez.
   await manager
     .patch("/api/admin/products/" + r.body._id)
