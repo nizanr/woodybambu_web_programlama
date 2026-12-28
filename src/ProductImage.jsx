@@ -3,18 +3,26 @@ import { builtinKind } from "./search.js";
 
 /* Ürün görselleri: renge göre görsel seçimi, yüklenemeyen fotoğraf, galeri. */
 
+/* Hazır kapak görsellerinin çekildiği model renkleri. Bu renk dışındaki
+   her seçimde, ilk seçenek de olsa, model seçilen renkte çizilir. */
+const COVER_COLORS = {
+  "/images/product-sofa.png": "#b79b77",
+  "/images/product-chair.png": "#ae8358",
+  "/images/product-table.png": "#98734e",
+  "/images/product-lounger.png": "#d0bc95",
+};
+
 /* Seçilen renge ait görsel (madde 3): yöneticinin o renge bağladığı
    fotoğraf; yoksa temsili 3D modelli ürünlerde modelin o renkteki görüntüsü;
    ikisi de yoksa ürünün kapak fotoğrafı. */
 export function useColorImage(p, hex) {
   const opts = p?.colorOptions || [];
   const opt = hex ? opts.find((c) => c.hex === hex) : null;
-  const isDefault = !opt || opt.hex === opts[0]?.hex;
   const kind = builtinKind(p);
   const ownPhoto = p?.image || p?.images?.[0];
-  const seedRender = typeof p?.image === "string" && p.image.startsWith("/images/product-");
+  const coverColor = COVER_COLORS[p?.image];
   const [render, setRender] = useState(null);
-  const want = !opt?.image && !isDefault && kind && seedRender ? opt.hex : null;
+  const want = opt && !opt.image && kind && coverColor && opt.hex !== coverColor ? opt.hex : null;
   useEffect(() => {
     let live = true;
     setRender(null);

@@ -25,7 +25,7 @@ function CartLine({ line: i, cart, products, onStep, onRemove }) {
         <strong>{i.name}</strong>
         {i.colorName && (
           <span className="cart-color">
-            <i style={{ background: i.color }} aria-hidden="true" /> Renk: {i.colorName}
+            <i style={{ background: i.color }} aria-hidden="true" /> Renk: {i.colorName}{i.pantoneName && ` · Pantone ${i.pantoneName}`}
           </span>
         )}
         <p>{money(i.price)} / adet</p>
