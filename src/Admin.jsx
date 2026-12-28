@@ -483,7 +483,7 @@ function Orders({ data, send }) {
         <button
           className="secondary"
           onClick={() =>
-            confirm("Bu sipariş iade edildi olarak işaretlensin mi?") &&
+            confirm("Bu sipariş iade edildi olarak işaretlensin mi? Ürünler stoğa geri eklenecek.") &&
             send("/api/admin/orders/" + o._id, "PATCH", { status: "returned" })
           }
         >

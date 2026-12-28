@@ -6,7 +6,7 @@ import Iyzipay from "iyzipay";
 import crypto from "node:crypto";
 import fsp from "node:fs/promises";
 import { notifyDiscord, orderEmbed } from "./discord.js";
-import { isStaffAlias } from "./demo-staff.js";
+import { isStaffAlias, demoPasswordBlocked } from "./demo-staff.js";
 import { checkoutRequest, iyzicoClient } from "./iyzico.js";
 import mongoose from "mongoose";
 import { colorOptions, withPantone } from "../src/pantone.js";
@@ -217,6 +217,12 @@ export function createApp(uri, { paymentClient } = {}) {
   };
 
   /* ─── Kimlik ve yetki (FR-018, BR-010, VAL-010) ─── */
+  // Şifre değişince sessionVersion artar; eski oturumlar kimseye ait sayılmaz.
+  const sessionOwner = async (req) => {
+    const s = req.session.user;
+    const u = s && (await User.findById(s.id));
+    return u && (s.sessionVersion || 0) === (u.sessionVersion || 0) ? u : null;
+  };
   const auth = async (req, res, next) => {
     if (!req.session.user)
       return fail(
@@ -224,7 +230,7 @@ export function createApp(uri, { paymentClient } = {}) {
         401,
         req.path.startsWith("/api/designs") ? MSG.VAL019 : "Önce giriş yapın",
       );
-    const u = await User.findById(req.session.user.id);
+    const u = await sessionOwner(req);
     if (!u) return fail(res, 401, "Önce giriş yapın");
     req.currentUser = u;
     next();
@@ -246,6 +252,7 @@ export function createApp(uri, { paymentClient } = {}) {
     email: u.email,
     role: u.role,
   });
+  const sessionView = (u) => ({ ...view(u), sessionVersion: u.sessionVersion || 0 });
   const keepAcrossLogin = (req) => ({
     analyticsConsent: req.session.analyticsConsent,
     analyticsSid: req.session.analyticsSid,
@@ -263,27 +270,32 @@ export function createApp(uri, { paymentClient } = {}) {
   };
   const sha = (v) => crypto.createHash("sha256").update(v).digest("hex");
   /* Şifremi unuttum: tek kullanımlık, 1 saat geçerli bağlantı. Hesabın var
-     olup olmadığı yanıttan anlaşılmaz. E-posta RESEND_API_KEY ile gönderilir;
-     e-posta servisi tanımlı değilse bağlantı Admin'e bildirim olarak düşer
-     (DEC-06 kararı verilene kadar). */
+     olup olmadığı yanıttan anlaşılmaz. E-posta RESEND_API_KEY ile gönderilir.
+     Bağlantı hiçbir zaman bildirime veya kayda yazılmaz: gören herkes hesabı
+     ele geçirebilir. Yayında e-posta servisi yoksa istek 503 ile reddedilir. */
   const FORGOT_OK = "Bu e-posta adresiyle bir hesap varsa şifre sıfırlama bağlantısı gönderildi.";
   app.post("/api/auth/forgot", async (req, res) => {
     if (tooMany(req)) return fail(res, 429, "Çok fazla deneme. 10 dakika sonra tekrar deneyin.");
     const { email } = req.body;
     if (typeof email !== "string" || !/^\S+@\S+\.\S+$/.test(email.trim()))
       return fail(res, 400, MSG.VAL001);
+    // Bağlantı yalnızca yapılandırılmış adresle kurulur: istekteki Host
+    // başlığına güvenilmez (sahte alan adına belirteç gönderilmesin).
+    const production = process.env.NODE_ENV === "production";
+    const base = appUrl || (production ? "" : `${req.protocol}://${req.get("host")}`);
+    const canMail = Boolean(process.env.RESEND_API_KEY && base);
+    // Hesap aranmadan önce karar verilir; yanıt hesabın varlığını belli etmez.
+    if (production && !canMail)
+      return fail(res, 503, "Şifre sıfırlama e-postası şu anda gönderilemiyor. Lütfen bizimle iletişime geçin.");
     const u = await User.findOne({ email: email.trim().toLowerCase() });
     if (!u) return res.json({ message: FORGOT_OK });
     const token = crypto.randomBytes(32).toString("hex");
     u.resetTokenHash = sha(token);
     u.resetTokenExpires = new Date(Date.now() + 3600000);
     await u.save();
-    // Bağlantı yalnızca yapılandırılmış adresle kurulur: istekteki Host
-    // başlığına güvenilmez (sahte alan adına belirteç gönderilmesin).
-    const base = appUrl || (process.env.NODE_ENV !== "production" ? `${req.protocol}://${req.get("host")}` : "");
     const link = `${base}/?reset=${token}`;
     await audit(req, "password_reset_request", u.id);
-    if (process.env.RESEND_API_KEY && base) {
+    if (canMail) {
       try {
         const r = await fetch("https://api.resend.com/emails", {
           method: "POST",
@@ -302,17 +314,11 @@ export function createApp(uri, { paymentClient } = {}) {
       } catch (e) {
         console.error("reset mail:", e.message);
       }
-    } else {
-      await notifyStaff(
-        "password_reset",
-        `${u.email} şifre sıfırlama istedi. E-posta servisi tanımlı olmadığı için bağlantıyı üyeye siz iletin: ${link}`,
-        "admin",
-      );
     }
     res.json({
       message: FORGOT_OK,
       // Geliştirme/test ortamında bağlantı doğrudan döner.
-      ...(process.env.NODE_ENV !== "production" ? { devLink: link } : {}),
+      ...(production ? {} : { devLink: link }),
     });
   });
   app.post("/api/auth/reset", async (req, res) => {
@@ -327,6 +333,7 @@ export function createApp(uri, { paymentClient } = {}) {
     u.password = await bcrypt.hash(password, 12);
     u.resetTokenHash = undefined;
     u.resetTokenExpires = undefined;
+    u.sessionVersion = (u.sessionVersion || 0) + 1;
     await u.save();
     await audit(req, "password_reset", u.id);
     res.json({ message: "Şifreniz güncellendi. Yeni şifrenizle giriş yapabilirsiniz." });
@@ -358,7 +365,7 @@ export function createApp(uri, { paymentClient } = {}) {
       if (e.code === 11000) return fail(res, 409, MSG.VAL002);
       throw e;
     }
-    req.session.user = view(u);
+    req.session.user = sessionView(u);
     res.json(view(u));
   });
   app.post("/api/me/password", auth, async (req, res) => {
@@ -369,7 +376,10 @@ export function createApp(uri, { paymentClient } = {}) {
     if (typeof newPassword !== "string" || newPassword.length < 8 || newPassword.length > 128)
       return fail(res, 400, "Yeni şifre 8–128 karakter olmalıdır.");
     u.password = await bcrypt.hash(newPassword, 12);
+    u.sessionVersion = (u.sessionVersion || 0) + 1;
     await u.save();
+    // Diğer cihazlardaki oturumlar kapanır, bu oturum açık kalır.
+    req.session.user = sessionView(u);
     await audit(req, "password_change", u.id);
     res.json({ ok: true });
   });
@@ -395,6 +405,8 @@ export function createApp(uri, { paymentClient } = {}) {
       password.length > 128
     )
       return fail(res, 400, "Şifre girin.");
+    if (adminAlias && demoPasswordBlocked(password))
+      return fail(res, 401, "E-posta veya şifre hatalı");
     const normalized = email.trim().toLowerCase();
     let u;
     if (req.params.action === "register") {
@@ -425,11 +437,11 @@ export function createApp(uri, { paymentClient } = {}) {
       req.session.regenerate((e) => (e ? reject(e) : resolve())),
     );
     Object.assign(req.session, kept);
-    req.session.user = view(u);
+    req.session.user = sessionView(u);
     res.json(view(u));
   });
   app.get("/api/me", async (req, res) => {
-    const u = req.session.user && (await User.findById(req.session.user.id));
+    const u = await sessionOwner(req);
     res.json(u ? view(u) : null);
   });
   app.post("/api/logout", (req, res) => {
@@ -593,6 +605,18 @@ export function createApp(uri, { paymentClient } = {}) {
     const c = colorOptions(p).find((x) => x.hex === hex);
     return c ? c.name : undefined;
   };
+  // Sepet satırı ürün + renktir: aynı ürünün iki rengi ayrı satırda durur.
+  const sameColor = (a, b) => (a || "") === (b || "");
+  // Stok sınırı renge değil ürüne aittir; tüm renklerin toplamı sayılır.
+  const quantityOf = (lines, productId, except) =>
+    lines.reduce(
+      (n, i) => (i !== except && String(i.productId) === String(productId) ? n + i.quantity : n),
+      0,
+    );
+  // ?color= verilirse o renkteki satır (boş: renksiz), verilmezse ürünün ilk satırı.
+  const lineMatches = (req) => (i) =>
+    String(i.productId) === req.params.productId &&
+    (typeof req.query.color !== "string" || sameColor(i.color, req.query.color.toLowerCase()));
   const loadCart = async (userId) =>
     (await Cart.findOne({ userId })) ||
     new Cart({ userId, items: [] });
@@ -669,16 +693,14 @@ export function createApp(uri, { paymentClient } = {}) {
     if (!Number.isInteger(add) || add < 1) return fail(res, 400, MSG.VAL003);
     const p = await Product.findById(productId);
     const cart = await loadCart(req.currentUser._id);
-    const line = cart.items.find((i) => i.productId.equals(productId));
-    const next = (line?.quantity || 0) + add;
-    const err = checkLine(p, next);
-    if (err) return fail(res, 409, err, isStockError(err) ? { stock: p.stock, inCart: line?.quantity || 0 } : {});
+    const inCart = quantityOf(cart.items, productId);
+    const err = checkLine(p, inCart + add);
+    if (err) return fail(res, 409, err, isStockError(err) ? { stock: p.stock, inCart } : {});
     const color = colorFor(p, req.body.color);
     if (color === false) return fail(res, 400, "Geçersiz renk seçimi");
-    if (line) {
-      line.quantity = next;
-      if (color) line.color = color;
-    } else cart.items.push({ productId, quantity: next, color: color || undefined });
+    const line = cart.items.find((i) => i.productId.equals(productId) && sameColor(i.color, color));
+    if (line) line.quantity += add;
+    else cart.items.push({ productId, quantity: add, color });
     await cart.save();
     await trackEvent(req, "add_to_cart", { productId });
     res.json(await cartView(cart, req.query.coupon));
@@ -690,16 +712,16 @@ export function createApp(uri, { paymentClient } = {}) {
     cartLock,
     async (req, res) => {
       const cart = await loadCart(req.currentUser._id);
-      const line = cart.items.find(
-        (i) => String(i.productId) === req.params.productId,
-      );
+      const line = cart.items.find(lineMatches(req));
       if (!line) return res.sendStatus(404);
+      const { quantity } = req.body;
+      if (!Number.isInteger(quantity) || quantity < 1) return fail(res, 400, MSG.VAL003);
       const err = checkLine(
         await Product.findById(req.params.productId),
-        req.body.quantity,
+        quantity + quantityOf(cart.items, req.params.productId, line),
       );
       if (err) return fail(res, isStockError(err) ? 400 : 409, err);
-      line.quantity = req.body.quantity;
+      line.quantity = quantity;
       await cart.save();
       res.json(await cartView(cart, req.query.coupon));
     },
@@ -712,9 +734,8 @@ export function createApp(uri, { paymentClient } = {}) {
     async (req, res) => {
       const cart = await loadCart(req.currentUser._id);
       const before = cart.items.length;
-      cart.items = cart.items.filter(
-        (i) => String(i.productId) !== req.params.productId,
-      );
+      const matches = lineMatches(req);
+      cart.items = cart.items.filter((i) => !matches(i));
       if (cart.items.length !== before) {
         await cart.save();
         await trackEvent(req, "remove_from_cart", {
@@ -804,19 +825,24 @@ export function createApp(uri, { paymentClient } = {}) {
       return fail(res, 400, MSG.VAL005);
     if (acceptTerms !== true) return fail(res, 400, MSG.VAL006);
     const lines = [];
-    const seen = new Set();
+    const seen = new Set(); // ürün + renk
+    const wanted = new Map(); // ürün → tüm renklerin toplam adedi
     for (const i of items) {
-      if (!isId(i?.id) || seen.has(i.id) || !Number.isInteger(i.quantity) || i.quantity < 1 || i.quantity > 99)
+      if (!isId(i?.id) || !Number.isInteger(i.quantity) || i.quantity < 1 || i.quantity > 99)
         return fail(res, 400, MSG.VAL003);
-      seen.add(i.id);
+      const total = (wanted.get(i.id) || 0) + i.quantity;
+      wanted.set(i.id, total);
       const p = await Product.findById(i.id);
       // FR-017: yetersiz stokta ödeme başlatma engellenir.
       if (!p || p.status !== "published" || p.stock < 1)
         return fail(res, 409, MSG.VAL004, { productId: i.id });
-      if (p.stock < i.quantity)
+      if (p.stock < total)
         return fail(res, 409, `${p.name}: ${MSG.stockLimit(p.stock)}`, { productId: i.id });
       const color = colorFor(p, i.color);
       if (color === false) return fail(res, 400, "Geçersiz renk seçimi");
+      const key = `${i.id}|${color || ""}`;
+      if (seen.has(key)) return fail(res, 400, MSG.VAL003);
+      seen.add(key);
       lines.push({
         id: p.id,
         name: p.name,
@@ -964,10 +990,12 @@ export function createApp(uri, { paymentClient } = {}) {
     await audit(req, "payment_verification", o.id, "pending", finalStatus);
     for (const [line, p] of applied)
       await audit(req, "stock_change", line.id, { stock: p.stock + line.quantity }, { stock: p.stock }, "order:" + o.id);
-    await Cart.updateOne(
-      { userId: o.user },
-      { $pull: { items: { productId: { $in: claimed.items.map((i) => i.id) } } } },
-    );
+    // Yalnızca satın alınan renkler sepetten çıkar ({ color: null } renksizle eşleşir).
+    for (const i of claimed.items)
+      await Cart.updateOne(
+        { userId: o.user },
+        { $pull: { items: { productId: i.id, color: i.color || null } } },
+      );
     if (o.analyticsSid)
       await trackEvent(req, "purchase", {
         orderId: o._id,
@@ -1553,11 +1581,28 @@ export function createApp(uri, { paymentClient } = {}) {
     }
     const updated = await Order.findOneAndUpdate(
       { _id: o._id, status: from },
-      { $set: { status: req.body.status } },
+      {
+        $set: {
+          status: req.body.status,
+          ...(req.body.status === "returned" ? { stockApplied: false } : {}),
+        },
+      },
       { new: true },
     );
     if (!updated) return fail(res, 409, MSG.VAL014);
     await audit(req, "order_status", o.id, from, updated.status);
+    // İade alınan ürünler stoğa döner. Durum geçişi koşullu ve tek seferliktir,
+    // bu yüzden aynı iade iki kez stok eklemez.
+    if (updated.status === "returned" && o.stockApplied)
+      for (const line of o.items) {
+        const p = await Product.findByIdAndUpdate(
+          line.id,
+          { $inc: { stock: line.quantity } },
+          { new: true },
+        );
+        if (p)
+          await audit(req, "stock_change", line.id, { stock: p.stock - line.quantity }, { stock: p.stock }, "return:" + o.id);
+      }
     notifyDiscord({
       content: `${orderNo(o)} siparişi: ${STATUS_TEXT[updated.status] || updated.status} (${req.currentUser.name})`,
     });
@@ -1764,12 +1809,11 @@ export function createApp(uri, { paymentClient } = {}) {
       if (e.eventType === "product_view") row(e.productId).views++;
       if (e.eventType === "add_to_cart") row(e.productId).addToCart++;
     }
-    for (const o of orders)
-      for (const i of o.items) {
-        const r = row(i.id);
-        r.purchasedQty += i.quantity;
-        r.orders++;
-      }
+    for (const o of orders) {
+      // Aynı ürünün iki rengi iki satırdır ama tek siparişte bir kez sayılır.
+      for (const i of o.items) row(i.id).purchasedQty += i.quantity;
+      for (const id of new Set(o.items.map((i) => String(i.id)))) row(id).orders++;
+    }
     const names = await Product.find({ _id: { $in: [...byProduct.keys()] } }).select("name").lean();
     const products = [...byProduct.values()]
       .map((r) => ({

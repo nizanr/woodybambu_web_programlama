@@ -17,6 +17,7 @@ import {
   Payment,
   Setting,
   DesignPhoto,
+  Notification,
 } from "../server/db.js";
 import { MSG, priceSummary, DEFAULT_SETTINGS, zonedDayStart } from "../server/rules.js";
 import { testUri, stopMemory } from "./helpers/mongo.js";
@@ -895,4 +896,80 @@ test("'çok sevilen' badge goes to the best-selling product only", async () => {
   const popular = list.filter((x) => x.popular);
   assert.ok(popular.length <= 1);
   if (popular.length) assert.equal(popular[0]._id, p.id);
+});
+
+/* ─── Renk başına sepet satırı, iade stoğu, oturum iptali, sıfırlama gizliliği ─── */
+test("cart: two colors of one product stay separate; stock limit covers their total", async () => {
+  const a = request.agent(app);
+  await a.post("/api/auth/register").send({ name: "Renk", email: "renk@test.dev", password: PASS, kvkk: true }).expect(200);
+  const [bej, siyah] = ["#d8c3a5", "#222222"];
+  const c = await Product.create({
+    name: "İki renkli sandalye", category: chairs.name, categoryId: chairs._id, price: 100, stock: 5,
+    image: "https://example.com/c.jpg", colors: [{ name: "Bej", hex: bej }, { name: "Siyah", hex: siyah }],
+  });
+  const put = (color, quantity) => a.post("/api/cart/items").send({ productId: c.id, color, quantity });
+  const url = (color) => `/api/cart/items/${c.id}?color=${encodeURIComponent(color)}`;
+  const lines = (r) => Object.fromEntries(r.body.items.map((i) => [i.color, i.quantity]));
+  await put(bej, 1).expect(200);
+  await put(siyah, 1).expect(200);
+  assert.deepEqual(lines(await put(siyah, 1).expect(200)), { [bej]: 1, [siyah]: 2 });
+  assert.equal((await put(bej, 3).expect(409)).body.inCart, 3);
+  assert.deepEqual(lines(await a.patch(url(bej)).send({ quantity: 3 }).expect(200)), { [bej]: 3, [siyah]: 2 });
+  await a.patch(url(bej)).send({ quantity: 4 }).expect(400);
+  assert.deepEqual(lines(await a.delete(url(siyah)).expect(200)), { [bej]: 3 });
+  await put(siyah, 1).expect(200);
+
+  // İki renk aynı siparişte; stok toplam kadar düşer, sepet boşalır.
+  const o = (await checkout(a).expect(200)).body.order;
+  assert.deepEqual(o.items.map((i) => [i.color, i.quantity]), [[bej, 3], [siyah, 1]]);
+  await a.post(`/api/orders/${o._id}/pay`).expect(200);
+  assert.equal((await Product.findById(c.id)).stock, 1);
+  assert.equal((await a.get("/api/cart").expect(200)).body.items.length, 0);
+  // Doğrudan verilen siparişte de renklerin toplamı stoğu aşamaz.
+  await checkout(a, { items: [{ id: c.id, quantity: 1, color: bej }, { id: c.id, quantity: 1, color: siyah }] }).expect(409);
+
+  // İade: adetler bir kez stoğa döner.
+  const move = (status) => manager.patch("/api/admin/orders/" + o._id).send({ status });
+  for (const status of ["preparing", "shipped", "delivered", "returned"]) await move(status).expect(200);
+  assert.equal((await Product.findById(c.id)).stock, 5);
+  await move("returned").expect(400);
+  assert.equal((await Product.findById(c.id)).stock, 5);
+});
+test("cart: paying for one color keeps the other color in the cart", async () => {
+  const a = request.agent(app);
+  await login(a, "renk@test.dev");
+  const c = await Product.findOne({ name: "İki renkli sandalye" });
+  for (const color of ["#d8c3a5", "#222222"])
+    await a.post("/api/cart/items").send({ productId: c.id, color }).expect(200);
+  const o = (await checkout(a, { items: [{ id: c.id, quantity: 1, color: "#222222" }] }).expect(200)).body.order;
+  await a.post(`/api/orders/${o._id}/pay`).expect(200);
+  assert.deepEqual((await a.get("/api/cart")).body.items.map((i) => i.color), ["#d8c3a5"]);
+});
+test("changing or resetting the password closes the other sessions", async () => {
+  const [a, b] = [request.agent(app), request.agent(app)];
+  await a.post("/api/auth/register").send({ name: "Oturum", email: "oturum@test.dev", password: PASS, kvkk: true }).expect(200);
+  await login(b, "oturum@test.dev");
+  await a.post("/api/me/password").send({ currentPassword: PASS, newPassword: "BaskaSifre1" }).expect(200);
+  assert.equal((await a.get("/api/me")).body.email, "oturum@test.dev");
+  assert.equal((await b.get("/api/me")).body, null);
+  await b.get("/api/orders").expect(401);
+  const f = await request(app).post("/api/auth/forgot").send({ email: "oturum@test.dev" }).expect(200);
+  const token = new URL(f.body.devLink).searchParams.get("reset");
+  await request(app).post("/api/auth/reset").send({ token, password: "YeniSifre123" }).expect(200);
+  await a.get("/api/orders").expect(401);
+});
+test("reset link never reaches notifications; production without mail says so for any address", async () => {
+  await request(app).post("/api/auth/forgot").send({ email: "oturum@test.dev" }).expect(200);
+  assert.equal(await Notification.countDocuments({ message: /reset=/ }), 0);
+  const env = process.env.NODE_ENV;
+  process.env.NODE_ENV = "production";
+  try {
+    for (const email of ["oturum@test.dev", "yok@test.dev"]) {
+      const r = await request(app).post("/api/auth/forgot").send({ email }).expect(503);
+      assert.equal(r.body.devLink, undefined);
+    }
+  } finally {
+    if (env === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = env;
+  }
 });

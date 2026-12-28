@@ -13,6 +13,12 @@ services:
         generateValue: true
       - key: MONGODB_URI
         sync: false
+      - key: DEMO_STAFF_PASSWORD
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false
       - key: CLOUDINARY_URL
         sync: false
       - key: FAL_KEY
