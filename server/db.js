@@ -44,6 +44,8 @@ const userSchema = new mongoose.Schema(
     // Şifre sıfırlama: yalnızca bağlantıdaki belirtecin SHA-256 özeti saklanır.
     resetTokenHash: String,
     resetTokenExpires: Date,
+    // Şifre değişince artar; eski sürümle açılmış oturumlar geçersiz olur.
+    sessionVersion: { type: Number, default: 0 },
   },
   { timestamps: true },
 );

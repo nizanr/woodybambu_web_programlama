@@ -41,6 +41,10 @@ Render servisinin Environment bölümüne geçici olarak şunları ekleyin ve ye
 
 Hesap ilk başlangıçta şifre hash'lenerek oluşturulur. Siteye bu hesapla giriş yapıp Hesabım → Yönetim paneli üzerinden kontrol edin. Ardından **iki bootstrap değişkenini Render'dan silin ve yeniden deploy edin**; veritabanındaki hesap silinmez. Mevcut kullanıcıların rolü veya şifresi bu mekanizmayla değiştirilmez; başka yönetici/admin hesapları panelden (Kullanıcılar sekmesi) atanır.
 
+**Demo personel hesapları:** `admin` ve `woodybambu` kullanıcı adlarını yayında kullanacaksanız `DEMO_STAFF_PASSWORD` alanına 12–128 karakterli bir şifre yazın. Yayında "0" şifresiyle giriş reddedilir; şifresi "0" kalmış hesaplar açılışta bu şifreye geçirilir ve eski oturumları kapanır. Kullanmayacaksanız `DEMO_STAFF=off` yazın.
+
+**Şifremi unuttum:** Yayında `RESEND_API_KEY` tanımlı değilse kapalıdır. Üyelere e-posta gidebilmesi için Resend'de alan adınızı doğrulayıp `MAIL_FROM` ayarlayın.
+
 ## 4. iyzico sandbox (isteğe bağlı)
 
 Başlangıçta anahtar eklemeyin; uygulama açıkça etiketlenmiş demo ödeme kullanır. iyzico sandbox hesabınız hazır olduğunda Render Environment bölümüne `IYZICO_API_KEY` ve `IYZICO_SECRET_KEY` değerlerini güvenli şekilde ekleyin. Uygulama yalnızca sandbox API'ye bağlanır; canlı anahtar kullanılmaz. Özel alan adı yoksa `APP_URL` için Render adresi otomatik alınır.

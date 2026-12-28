@@ -368,11 +368,18 @@ function App() {
   const cartQueue = useRef(Promise.resolve());
   const pendingCart = useRef(0);
   const couponQuery = () => (coupon ? "?coupon=" + encodeURIComponent(coupon) : "");
+  // Sepet satırı ürün + renktir (aynı ürünün iki rengi ayrı satır).
+  const sameLine = (a, b) => a.productId === b.productId && (a.color || "") === (b.color || "");
+  const lineUrl = (line) =>
+    "/api/cart/items/" + line.productId + "?color=" + encodeURIComponent(line.color || "");
+  // Stok sınırı ürüne aittir: tüm renklerin toplamı.
+  const inCartTotal = (productId) =>
+    cart.items.reduce((n, i) => (i.productId === productId ? n + i.quantity : n), 0);
   const queueCart = (url, opts) => {
     pendingCart.current++;
     const run = cartQueue.current.then(async () => {
       try {
-        const next = await api(url + couponQuery(), opts);
+        const next = await api(url + couponQuery().replace("?", "&"), opts);
         if (pendingCart.current === 1) setCart(next);
       } catch (e) {
         notify(e.message);
@@ -385,23 +392,24 @@ function App() {
     return run;
   };
   const stepQuantity = (line, delta) => {
-    const now = cart.items.find((i) => i.productId === line.productId)?.quantity ?? line.quantity;
+    const now = cart.items.find((i) => sameLine(i, line))?.quantity ?? line.quantity;
     const quantity = now + delta;
     if (quantity < 1) return;
-    if (quantity > line.stock) return notify(line.name + ": en fazla " + line.stock + " adet alabilirsiniz.");
+    if (delta > 0 && inCartTotal(line.productId) + delta > line.stock)
+      return notify(line.name + ": en fazla " + line.stock + " adet alabilirsiniz.");
     setCart((c) => ({
       ...c,
-      items: c.items.map((i) => (i.productId === line.productId ? { ...i, quantity } : i)),
+      items: c.items.map((i) => (sameLine(i, line) ? { ...i, quantity } : i)),
     }));
-    return queueCart("/api/cart/items/" + line.productId, {
+    return queueCart(lineUrl(line), {
       method: "PATCH",
       body: JSON.stringify({ quantity }),
     });
   };
   const removeLine = (line) => {
-    setCart((c) => ({ ...c, items: c.items.filter((i) => i.productId !== line.productId) }));
+    setCart((c) => ({ ...c, items: c.items.filter((i) => !sameLine(i, line)) }));
     notify(line.name + " sepetten çıkarıldı.");
-    return queueCart("/api/cart/items/" + line.productId, { method: "DELETE" });
+    return queueCart(lineUrl(line), { method: "DELETE" });
   };
   const count = cart.items.reduce((s, i) => s + i.quantity, 0);
   useEffect(() => {
@@ -1299,7 +1307,7 @@ function App() {
                 ) : (
                   <>
                     {cart.items.map((i) => (
-                      <div className="cart-item" key={i.productId}>
+                      <div className="cart-item" key={i.productId + "|" + (i.color || "")}>
                         <img
                           src={i.image || products.find((p) => p._id === i.productId)?.image || PLACEHOLDER_IMG}
                           alt={i.name}
@@ -1330,14 +1338,14 @@ function App() {
                             <span aria-live="polite">{i.quantity}</span>
                             <button
                               aria-label={`${i.name} adedini artır`}
-                              disabled={i.quantity >= i.stock}
+                              disabled={inCartTotal(i.productId) >= i.stock}
                               onClick={() => stepQuantity(i, 1)}
                             >
                               +
                             </button>
                             <button onClick={() => removeLine(i)}>Kaldır</button>
                           </div>
-                          {i.quantity >= i.stock && (
+                          {inCartTotal(i.productId) >= i.stock && (
                             <small className="muted">Bu üründen en fazla {i.stock} adet alabilirsiniz.</small>
                           )}
                         </div>

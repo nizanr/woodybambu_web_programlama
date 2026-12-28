@@ -4,7 +4,7 @@ import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
 import { User } from "../server/db.js";
 import { bootstrapAdmin } from "../server/bootstrap-admin.js";
-import { seedDemoStaff } from "../server/demo-staff.js";
+import { seedDemoStaff, demoPasswordBlocked } from "../server/demo-staff.js";
 import { testUri, stopMemory } from "./helpers/mongo.js";
 before(async () => {
   await mongoose.connect(await testUri("bahceni_bootstrap_test"));
@@ -92,4 +92,22 @@ test("demo staff seeding never overwrites and can be turned off", async () => {
   await User.deleteMany({});
   await seedDemoStaff({ DEMO_STAFF: "off" });
   assert.equal(await User.countDocuments(), 0);
+});
+test("production: no '0' password; strong password required and replaces a leftover '0'", async () => {
+  const strong = "GucluDemoSifre1";
+  await User.deleteMany({});
+  for (const DEMO_STAFF_PASSWORD of [undefined, "0", "kisa"])
+    await seedDemoStaff({ NODE_ENV: "production", DEMO_STAFF_PASSWORD });
+  assert.equal(await User.countDocuments(), 0);
+  await seedDemoStaff({});
+  // Şifresi değiştirilmiş hesaba dokunulmaz.
+  await User.updateOne({ email: "admin" }, { password: await bcrypt.hash("KendiSifrem123", 4) });
+  await seedDemoStaff({ NODE_ENV: "production", DEMO_STAFF_PASSWORD: strong });
+  const a = await User.findOne({ email: "admin" });
+  const m = await User.findOne({ email: "woodybambu" });
+  assert.ok(await bcrypt.compare("KendiSifrem123", a.password));
+  assert.ok(await bcrypt.compare(strong, m.password));
+  assert.equal(m.sessionVersion, 1);
+  assert.equal(demoPasswordBlocked("0", { NODE_ENV: "production" }), true);
+  assert.equal(demoPasswordBlocked("0", {}), false);
 });
