@@ -4,7 +4,7 @@
   background: #faf9f6;
   font-synthesis: none;
   --green: #293f32;
-  --muted: #7d8178;
+  --muted: #5f6559;
   --line: #e1e3da;
 }
 * {
@@ -190,7 +190,7 @@ p {
   letter-spacing: 2px;
   display: block;
   margin-bottom: 18px;
-  color: #71806c;
+  color: #5f6559;
 }
 .eyebrow.light {
   color: #d4dbc8;
@@ -298,7 +298,7 @@ p {
 .benefits small {
   display: block;
   font-size: 10px;
-  color: #92978c;
+  color: #5f6559;
 }
 .collection {
   padding: 75px 8% 70px;
@@ -364,7 +364,7 @@ p {
   border: 0;
   padding: 8px;
   font-size: 11px;
-  color: #737b6c;
+  color: #5f6559;
 }
 .product-grid {
   display: grid;
@@ -429,7 +429,7 @@ p {
 .product-meta small {
   font-size: 8px;
   letter-spacing: 1.2px;
-  color: #8a8b80;
+  color: #5f6559;
 }
 .product-meta h3 {
   font-size: 13px;
@@ -493,7 +493,7 @@ p {
 }
 .promo-copy p {
   font-size: 12px;
-  color: #77816f;
+  color: #5f6559;
 }
 .primary {
   background: var(--green);
@@ -507,7 +507,7 @@ p {
 .promo-copy small {
   display: block;
   font-size: 9px;
-  color: #919988;
+  color: #5f6559;
   margin-top: 15px;
 }
 footer {
@@ -521,7 +521,7 @@ footer {
 }
 .footer-top p {
   font-size: 11px;
-  color: #7c8574;
+  color: #5f6559;
   margin-top: 20px;
 }
 .footer-top strong {
@@ -533,7 +533,7 @@ footer {
 .footer-top a:not(.brand) {
   display: block;
   font-size: 11px;
-  color: #7c8574;
+  color: #5f6559;
   margin: 12px 0;
   text-decoration: none;
 }
@@ -541,7 +541,7 @@ footer {
 .footer-top button {
   display: block;
   font-size: 11px;
-  color: #7c8574;
+  color: #5f6559;
   padding: 0;
   margin: 12px 0;
 }
@@ -555,7 +555,7 @@ footer {
   display: flex;
   justify-content: space-between;
   font-size: 9px;
-  color: #8a9381;
+  color: #5f6559;
 }
 .overlay {
   position: fixed;
@@ -587,7 +587,7 @@ footer {
 }
 .modal p {
   font-size: 13px;
-  color: #7d8178;
+  color: #5f6559;
 }
 .close {
   position: absolute;
@@ -790,7 +790,7 @@ footer {
 .studio aside small {
   display: block;
   font-size: 10px;
-  color: #858d7d;
+  color: #5f6559;
   line-height: 1.6;
   margin-top: 10px;
 }
@@ -2167,7 +2167,7 @@ label.check input {
 .cart-color { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #5b6358; }
 .cart-color i { width: 12px; height: 12px; border-radius: 50%; border: 1px solid #d3d6cb; display: inline-block; }
 .quantity button:disabled { opacity: 0.35; cursor: not-allowed; }
-.summary .ship-hint { grid-column: 1 / -1; font-size: 11px; color: #71806c; text-align: right; }
+.summary .ship-hint { grid-column: 1 / -1; font-size: 11px; color: #5f6559; text-align: right; }
 label.check a { color: inherit; text-decoration: underline; }
 .address-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
 .address-fields .wide { grid-column: 1 / -1; }
@@ -2188,7 +2188,7 @@ label.check a { color: inherit; text-decoration: underline; }
 .product-image { background: #f0ede6; }
 .hero-bottom .visitor-counter { animation: none; letter-spacing: 0; }
 .specs { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 13px; margin: 14px 0; }
-.specs dt { color: #71806c; }
+.specs dt { color: #5f6559; }
 .specs dd { margin: 0; }
 .ship-line { font-size: 12px; margin: 4px 0 12px; }
 .product-link { display: inline-block; margin-top: 12px; font-size: 12px; }
@@ -2209,5 +2209,147 @@ label.check a { color: inherit; text-decoration: underline; }
 .visually-hidden { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .studio aside .upload, .upload { position: relative; display: flex; flex-direction: column; gap: 4px; align-items: center; font-weight: 600; }
 .upload:focus-within { outline: 2px solid var(--green); outline-offset: 2px; }
-.upload .upload-name { display: block; font-size: 10px; font-weight: 400; color: #858d7d; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.upload .upload-name { display: block; font-size: 10px; font-weight: 400; color: #5f6559; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plan-walk { fill: #6f7a66; font-weight: 500; }
+
+/* ─── Grup 11 test raporu düzeltmeleri ─── */
+/* Görsel yüklenemezse alanı korunur. */
+.img-failed {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 6px;
+  background: #ece9e1;
+  color: #5f6559;
+  font-size: 12px;
+  text-align: center;
+}
+.detail-image.img-failed { height: 300px; }
+.gallery-thumbs .img-failed { width: 56px; height: 42px; font-size: 0; }
+.cart-photo { flex: none; width: 90px; height: 100px; object-fit: cover; border-radius: 4px; }
+/* Pencere kapatma düğmesi galerinin üstünde kalır. */
+.modal > .close {
+  z-index: 5;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: #faf9f6e6;
+  line-height: 1;
+}
+.form-notice { padding: 10px 12px; background: #ecefe4; border-radius: 4px; color: var(--green) !important; }
+.form-error:empty { display: none; }
+.form-error ul { margin: 6px 0 0; padding-left: 18px; }
+.admin-form .wide { grid-column: 1 / -1; }
+.modal [aria-invalid="true"],
+.admin [aria-invalid="true"] { border-color: #a0412d; outline: 1px solid #a0412d; }
+.coupon small { flex-basis: 100%; }
+.text-btn.inline { padding: 0; }
+.order-address { overflow-wrap: anywhere; }
+.order-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.modal .order .secondary { width: auto; }
+.order-lines { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 4px; }
+.order-lines i { display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 1px solid #b9bdb1; margin-right: 6px; vertical-align: -2px; }
+.order-filter { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-bottom: 12px; font-size: 12px; }
+.return-box { margin-top: 12px; padding: 12px; background: #f4f5ef; border-radius: 6px; }
+.return-box .secondary { margin: 0 0 0 8px; }
+.pager { display: flex; align-items: center; gap: 14px; font-size: 12px; }
+.pager .secondary { margin-top: 0; }
+.inline-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.admin .inline-form input { width: 180px; margin: 0; }
+.section-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.similar { display: grid; gap: 4px; }
+/* Uzun ad Sepet düğmesini ekranın dışına itmez. */
+.nav-actions { min-width: 0; }
+.account { min-width: 0; }
+.account span { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cart-btn { flex: none; white-space: nowrap; }
+.unread-badge { background: #a0412d; color: #fff; font-size: 11px; line-height: 1; padding: 4px 6px; border-radius: 20px; }
+/* Renk düğmeleri: görünen daire küçük, dokunma alanı en az 24 piksel. */
+.swatches:not(.large) { gap: 0; align-items: center; }
+.swatches:not(.large) .swatch {
+  width: 24px;
+  height: 24px;
+  border: 4px solid transparent;
+  background-clip: padding-box !important;
+  outline: none;
+  position: relative;
+}
+.swatches:not(.large) .swatch::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border: 1px solid #b9bdb1;
+  border-radius: 50%;
+}
+.swatches:not(.large) .swatch.on::after { inset: -2px; border: 2px solid #455147; }
+.swatches .swatch:focus-visible { outline: 3px solid #b99b66; outline-offset: 1px; }
+.swatches:not(.large) .swatch-name { margin-left: 4px; }
+/* "Bahçede Gör" klavye odağında ve dokunmatikte de görünür. */
+.product:focus-within .try-btn { opacity: 1; transform: none; }
+@media (hover: none) {
+  .try-btn { opacity: 1; transform: none; }
+}
+/* 3D stüdyo ve balkon */
+.save-row .save-new { grid-column: 1 / -1; padding: 6px 0; text-align: left; }
+.saved-row.on { background: #ecefe4; }
+.saved small { display: block; }
+.studio aside .upload,
+.studio aside .save-row,
+.studio aside .scene-pieces { min-width: 0; }
+.upload .upload-name { width: 100%; font-size: 12px; }
+.studio-body > * { min-width: 0; }
+.balcony-stale { grid-column: 1 / -1; margin: 0; padding: 10px 12px; background: #f4e4df; color: #8a3b2e; border-radius: 6px; font-size: 13px; }
+.balcony-result.stale .balcony-plan,
+.balcony-result.stale .balcony-option { opacity: 0.55; }
+.balcony-list .balcony-set { margin: 0; padding: 4px 14px 14px; gap: 2px; font-size: 13px; }
+.balcony-set li { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+.balcony-set .text-btn { padding: 6px 0; text-align: left; }
+/* Yönetim: renk satırı dar ekranda alt satıra iner, ad alanı okunur kalır. */
+.color-editor .chip { flex-wrap: wrap; max-width: 100%; border-radius: 14px; }
+.admin .color-editor .chip input { margin-top: 0; }
+.admin .color-editor .chip input[type="color"] { flex: none; width: 44px; }
+.admin .color-editor .chip input:not([type="color"]) { flex: 1 1 150px; width: auto; min-width: 150px; }
+.color-editor .chip .pantone-tag { flex: 1 1 100%; order: 1; white-space: normal; }
+.admin .color-editor .chip select { flex: 1 1 130px; width: auto; margin-top: 0; }
+@media (max-width: 760px) {
+  .benefits p { font-size: 13px; }
+  .benefits small,
+  .product-meta small,
+  .product-tag,
+  .footer-bottom,
+  .hero-bottom,
+  .studio .eyebrow,
+  .stats small,
+  .visitor-counter,
+  .visitor-counter .count,
+  .announcement,
+  .try-btn,
+  .tabs button,
+  .cart-btn,
+  .navbar nav button,
+  .price-row { font-size: 12px; }
+  .stock-label,
+  .floating-pill,
+  .promo-copy small,
+  .footer-top p,
+  .footer-top button,
+  .footer-top a:not(.brand),
+  .scene-note,
+  .studio aside small,
+  .studio aside p,
+  .studio aside label { font-size: 12px; }
+  .product-meta small { letter-spacing: 0.4px; }
+  .product-tag { letter-spacing: 0.3px; }
+  .swatches:not(.large) .swatch-name { font-size: 12px; }
+  .price-row { flex-wrap: wrap; gap: 6px; }
+  .detail-image.img-failed { height: 240px; }
+}
+/* Tek renkli üründe düğme pasiftir; renk soluk değil gerçek tonunda görünmeli. */
+.swatches .swatch:disabled { opacity: 1; }
+.admin .color-row { display: flex; margin-top: 8px; }
+.admin .color-row input[type="color"] { flex: none; width: 56px; margin-top: 0; }

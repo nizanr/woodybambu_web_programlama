@@ -68,7 +68,8 @@ export const INFO_PAGES = {
         <h3>İade edebilir miyim?</h3>
         <p>
           Evet, teslimattan sonra 14 gün içinde cayma hakkınızı kullanabilirsiniz.
-          Ayrıntılar İade ve cayma hakkı sayfasında.
+          Hesabım → Siparişlerim bölümünde teslim edilen siparişin altındaki “İade talebi
+          oluştur” düğmesini kullanın. Ayrıntılar İade ve cayma hakkı sayfasında.
         </p>
       </>
     ),
@@ -84,9 +85,13 @@ export const INFO_PAGES = {
         </p>
         <h3>Nasıl iade ederim?</h3>
         <ol>
-          <li>Hesabım → Siparişlerim bölümünden sipariş numaranızı not edin.</li>
-          <li>Ürünü kullanılmamış ve orijinal ambalajıyla hazırlayın.</li>
-          <li>İade talebiniz onaylandıktan sonra ürünü anlaşmalı kargo ile gönderin.</li>
+          <li>
+            Giriş yapıp Hesabım → Siparişlerim bölümünü açın. Teslim edilen siparişin altındaki
+            “İade talebi oluştur” düğmesine basın.
+          </li>
+          <li>Talebiniz yöneticilere iletilir; alındığını aynı siparişin altında görürsünüz.</li>
+          <li>Ürünü kullanılmamış ve orijinal ambalajıyla hazırlayıp kargoya verin.</li>
+          <li>Ürün bize ulaşınca siparişin durumu “İade edildi” olur ve size bildirim gelir.</li>
         </ol>
         <h3>Ücret iadesi</h3>
         <p>
@@ -186,6 +191,19 @@ export const INFO_PAGES = {
     ),
   },
 };
+
+export function NotFound({ onHome }) {
+  return (
+    <main className="info-page page-transition">
+      <span className="eyebrow">404</span>
+      <h1>Bu sayfa bulunamadı.</h1>
+      <p>Adres yanlış yazılmış ya da sayfa kaldırılmış olabilir.</p>
+      <button className="primary" onClick={onHome}>
+        Koleksiyona dön
+      </button>
+    </main>
+  );
+}
 
 export function InfoPage({ name, settings, onHome, onOpen }) {
   const page = INFO_PAGES[name];

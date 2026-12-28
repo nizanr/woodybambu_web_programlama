@@ -44,6 +44,8 @@ const userSchema = new mongoose.Schema(
     // Şifre sıfırlama: yalnızca bağlantıdaki belirtecin SHA-256 özeti saklanır.
     resetTokenHash: String,
     resetTokenExpires: Date,
+    // Şifre değişince artar; eski numarayı taşıyan oturumlar geçersiz sayılır.
+    sessionVersion: { type: Number, default: 0 },
   },
   { timestamps: true },
 );
@@ -156,6 +158,13 @@ export const Order = mongoose.model(
       status: { type: String, default: "pending" },
       paymentMode: String,
       paymentToken: String,
+      // Ödeme yeniden başlatılınca eski formdan gelen dönüş de siparişi bulabilsin.
+      previousTokens: [String],
+      // Son ödeme denemesinin sonucu: "failed" ise üye yeniden dener ya da iptal eder.
+      paymentStatus: { type: String, enum: ["failed", "success"] },
+      deliveredAt: Date,
+      returnRequestedAt: Date,
+      restocked: Boolean,
       settingsVersion: Number,
       stockApplied: { type: Boolean, default: false },
       analyticsSid: String,
@@ -200,8 +209,7 @@ export const Event = mongoose.model(
     eventType: { type: String, enum: EVENT_TYPES },
     sessionId: String,
     productId: { type: ObjectId, default: null },
-    userId: { type: ObjectId, default: null },
-    orderId: { type: ObjectId, default: null },
+    // Üye ya da sipariş numarası tutulmaz: ölçüm anonimdir (BR-015).
     // dwell olayı: sitede/sayfada geçirilen süre (sn) ve sayfa adı
     page: String,
     durationSec: Number,
@@ -336,6 +344,8 @@ export const Notification = mongoose.model(
       type: String,
       message: String,
       read: { type: Boolean, default: false },
+      // Personel bildirimleri ortaktır; her kişinin okuduğu ayrı tutulur.
+      readBy: [ObjectId],
     },
     { timestamps: true },
   ),

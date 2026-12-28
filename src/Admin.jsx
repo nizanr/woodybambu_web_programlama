@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { pantoneOf } from "./pantone.js";
-import { turkishColorName } from "./colorNames.js";
+import { TR_COLORS, turkishColorName } from "./colorNames.js";
 import {
   money,
   ROLE_LABELS,
@@ -8,6 +8,7 @@ import {
   NEXT_STATUS,
   MODEL_TYPES,
   istanbulDate,
+  orderStatusLabel,
 } from "./util.js";
 import { ImagesField, ModelField, useMediaConfig } from "./ProductMedia.jsx";
 
@@ -40,9 +41,12 @@ export default function Admin({ user, api, notify, refresh, editRequest, tabRequ
   useEffect(() => {
     if (tabRequest?.tab) setTab(tabRequest.tab);
   }, [tabRequest?.n]);
-  // Katalogdaki "Düzenle" düğmesinden gelen ürünü forma yükler.
+  // Katalogdaki "Düzenle" düğmesinden gelen ürünü forma bir kez yükler; panel
+  // verisi yenilendiğinde açık sekme değişmez.
+  const handledEdit = useRef(null);
   useEffect(() => {
-    if (!editRequest || !data) return;
+    if (!editRequest || !data || handledEdit.current === editRequest.n) return;
+    handledEdit.current = editRequest.n;
     const p = data.products.find((x) => x._id === editRequest.id);
     if (p) {
       setTab("products");
@@ -59,17 +63,15 @@ export default function Admin({ user, api, notify, refresh, editRequest, tabRequ
   if (!["manager", "admin"].includes(user?.role))
     return <main className="about">Yetkiniz yok.</main>;
   const isAdmin = user.role === "admin";
-  const send = async (url, method, body, message = "Güncellendi") => {
-    try {
-      const r = await api(url, { method, body: JSON.stringify(body) });
-      load();
-      refresh();
-      notify(message);
-      return r;
-    } catch (e) {
-      notify(e.message);
-    }
+  /* sendOrThrow: hatayı form kendisi gösterir; send: hata bildirimde görünür. */
+  const sendOrThrow = async (url, method, body, message = "Güncellendi") => {
+    const r = await api(url, { method, body: JSON.stringify(body) });
+    load();
+    refresh();
+    notify(message);
+    return r;
   };
+  const send = (...args) => sendOrThrow(...args).catch((e) => notify(e.message));
   const tabs = isAdmin ? [...STAFF_TABS, ...ADMIN_TABS] : STAFF_TABS;
   return (
     <main className="admin">
@@ -99,26 +101,27 @@ export default function Admin({ user, api, notify, refresh, editRequest, tabRequ
             </div>
             <div>
               <small>SİPARİŞLER</small>
-              <h2>{data.orders.length}</h2>
+              <h2>{data.orderCount}</h2>
             </div>
             <div>
-              <small>DÜŞÜK STOK (≤3)</small>
-              <h2>{data.products.filter((p) => p.stock <= 3).length}</h2>
+              <small>DÜŞÜK STOK (≤{data.lowStockThreshold})</small>
+              <h2>{data.products.filter((p) => p.stock <= data.lowStockThreshold).length}</h2>
             </div>
           </div>
           {tab === "overview" && <Overview api={api} isAdmin={isAdmin} notify={notify} />}
-          {tab === "products" && (
+          {/* Yarım kalan ürün formu sekme değişince kaybolmasın diye gizlenir. */}
+          <div hidden={tab !== "products"}>
             <Products
               data={data}
               editing={editing}
               setEditing={setEditing}
-              send={send}
+              sendOrThrow={sendOrThrow}
               notify={notify}
             />
-          )}
+          </div>
           {tab === "categories" && <Categories data={data} send={send} />}
-          {tab === "orders" && <Orders data={data} send={send} />}
-          {tab === "reports" && <Reports api={api} notify={notify} />}
+          {tab === "orders" && <Orders api={api} send={send} />}
+          {tab === "reports" && <Reports api={api} />}
           {tab === "users" && isAdmin && (
             <Users data={data} user={user} send={send} />
           )}
@@ -132,13 +135,90 @@ export default function Admin({ user, api, notify, refresh, editRequest, tabRequ
   );
 }
 
-function Products({ data, editing, setEditing, send, notify }) {
+/* Ürün formunda sunucunun reddettiği alanın adı ve kabul edilen değer. */
+const PRODUCT_FIELD_HINTS = {
+  name: "Ürün adı: en çok 120 karakter, başka üründe kullanılmamış",
+  categoryId: "Kategori: listeden bir kategori",
+  price: "Fiyat: en az 0,01 TL, en çok iki ondalık basamak",
+  stock: "Stok: 0 veya daha büyük tam sayı",
+  status: "Yayın durumu",
+  images: "Ürün fotoğrafları: 1–8 fotoğraf, her biri bir kez",
+  model3dUrl: "3D model: https:// ile başlayan .glb/.gltf adresi ya da yüklenen dosya",
+  color: "Model rengi",
+  colors: "Renk seçenekleri: en çok 8 farklı renk, ad en çok 30 karakter",
+  widthCm: "En: 10–1000 cm tam sayı",
+  depthCm: "Derinlik: 10–1000 cm tam sayı",
+  heightCm: "Yükseklik: 10–1000 cm tam sayı",
+  description: "Açıklama: en çok 1000 karakter",
+  material: "Malzeme: en çok 200 karakter",
+};
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+function Products({ data, editing, setEditing, sendOrThrow, notify }) {
+  // Kayıttan sonra form sıfırdan kurulur; önceki ürünün fotoğrafı ve rengi kalmaz.
+  const [formNo, setFormNo] = useState(0);
+  return (
+    <>
+      <ProductForm
+        key={`${editing?._id || "new"}-${formNo}`}
+        data={data}
+        editing={editing}
+        sendOrThrow={sendOrThrow}
+        notify={notify}
+        onSaved={() => {
+          setEditing(null);
+          setFormNo((n) => n + 1);
+        }}
+        onCancel={() => setEditing(null)}
+      />
+      <div className="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Ürün</th>
+              <th>Kategori</th>
+              <th>Fiyat</th>
+              <th>Stok</th>
+              <th>Durum</th>
+              <th>3D</th>
+              <th>İşlem</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.products.map((p) => (
+              <tr key={p._id}>
+                <td>{p.name}</td>
+                <td>{p.category}</td>
+                <td>{money(p.price)}</td>
+                <td className={p.stock <= data.lowStockThreshold ? "warn" : ""}>{p.stock}</td>
+                <td>{PRODUCT_STATUS[p.status]}</td>
+                <td>{p.model3dUrl ? "✓" : "—"}</td>
+                <td>
+                  <button onClick={() => setEditing({ ...p })}>Düzenle</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+function ProductForm({ data, editing, sendOrThrow, notify, onSaved, onCancel }) {
   const media = useMediaConfig();
   const gallery = (p) => (p?.images?.length ? p.images : p?.image ? [p.image] : []);
   const [images, setImages] = useState(gallery(editing));
-  useEffect(() => setImages(gallery(editing)), [editing]);
+  const [error, setError] = useState(null);
+  // Formda görülen stok; bu arada satış olursa sunucu uyarır.
+  const [seenStock, setSeenStock] = useState(editing?.stock);
+  const formRef = useRef(null);
+  useEffect(() => {
+    if (!editing) return;
+    formRef.current?.scrollIntoView({ block: "start" });
+    formRef.current?.elements.name.focus({ preventScroll: true });
+  }, []);
   const isFile = (v) => v.startsWith("https://") || v.startsWith("/uploads/");
-  const [modelUrl, setModelUrl] = useState("");
   // Renk seçenekleri: ad boş bırakılırsa ya da otomatik ise HEX'e en yakın
   // Türkçe renk adı kullanılır; yönetici adı elle değiştirebilir.
   const toRows = (list) =>
@@ -149,25 +229,44 @@ function Products({ data, editing, setEditing, send, notify }) {
       auto: !c.name || c.name === pantoneOf(c.hex)?.name || c.name === turkishColorName(c.hex),
     }));
   const [colors, setColors] = useState(toRows(editing?.colors));
-  useEffect(() => setColors(toRows(editing?.colors)), [editing]);
   const [modelColor, setModelColor] = useState(editing?.color || "#b79b77");
-  useEffect(() => setModelColor(editing?.color || "#b79b77"), [editing]);
   const setRow = (i, patch) => setColors(colors.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   const dupHex = new Set(
     colors.map((c) => c.hex.toLowerCase()).filter((h, i, a) => a.indexOf(h) !== i),
   );
   const modelValue = editing?.model3dUrl ?? "builtin:chair";
   const [modelKind, setModelKind] = useState(isFile(modelValue) ? "url" : modelValue);
-  useEffect(() => {
-    const v = editing?.model3dUrl ?? "builtin:chair";
-    setModelKind(isFile(v) ? "url" : v);
-    setModelUrl(isFile(v) ? v : "");
-  }, [editing]);
+  const [modelUrl, setModelUrl] = useState(isFile(modelValue) ? modelValue : "");
+  const invalid = (k) => (error?.data?.field === k ? { "aria-invalid": true } : {});
+  const nextColor = () => {
+    const used = new Set(colors.map((c) => c.hex.toLowerCase()));
+    return [modelColor, ...TR_COLORS.map(([, hex]) => hex)].find((h) => !used.has(h.toLowerCase()));
+  };
+  /* Düzenlemede yalnızca değişen alanlar gönderilir; açıklama düzenlemek
+     bu arada satılan ürünün stoğunu eski sayıya döndürmez. */
+  const changedOnly = (f) => {
+    const was = {
+      ...editing,
+      images: gallery(editing),
+      image: gallery(editing)[0],
+      stock: seenStock,
+      colors: (editing.colors || []).map((c) => ({
+        hex: c.hex,
+        ...(c.image ? { image: c.image } : {}),
+        name: c.name,
+      })),
+    };
+    const out = Object.fromEntries(
+      Object.entries(f).filter(([k, v]) => !same(v === "" ? null : v, was[k] === "" ? null : was[k])),
+    );
+    if ("stock" in out) out.expectedStock = seenStock;
+    return out;
+  };
   return (
     <>
       <h2>{editing ? "Ürünü düzenle" : "Yeni ürün ekle"}</h2>
       <form
-        key={editing?._id || "new"}
+        ref={formRef}
         className="admin-form"
         onSubmit={async (e) => {
           e.preventDefault();
@@ -187,21 +286,27 @@ function Products({ data, editing, setEditing, send, notify }) {
           }));
           f.model3dUrl = modelKind === "url" ? modelUrl.trim() : modelKind;
           delete f.modelUrl;
-          const r = await send(
-            "/api/admin/products" + (editing ? "/" + editing._id : ""),
-            editing ? "PATCH" : "POST",
-            f,
-            "Ürün kaydedildi",
-          );
-          if (r) {
-            setEditing(null);
-            e.target.reset();
+          const body = editing ? changedOnly(f) : f;
+          setError(null);
+          if (editing && !Object.keys(body).length) return notify("Değişiklik yapılmadı.");
+          try {
+            await sendOrThrow(
+              "/api/admin/products" + (editing ? "/" + editing._id : ""),
+              editing ? "PATCH" : "POST",
+              body,
+              "Ürün kaydedildi",
+            );
+            onSaved();
+          } catch (err) {
+            if (err.status === 409 && Number.isInteger(err.data?.stock)) setSeenStock(err.data.stock);
+            setError(err);
+            formRef.current?.elements[err.data?.field]?.focus?.();
           }
         }}
       >
         <label>
           Ürün adı
-          <input name="name" required maxLength="120" defaultValue={editing?.name} />
+          <input name="name" required maxLength="120" defaultValue={editing?.name} {...invalid("name")} />
         </label>
         <label>
           Kategori
@@ -224,6 +329,7 @@ function Products({ data, editing, setEditing, send, notify }) {
             step="0.01"
             required
             defaultValue={editing?.price}
+            {...invalid("price")}
           />
         </label>
         <label>
@@ -235,6 +341,7 @@ function Products({ data, editing, setEditing, send, notify }) {
             step="1"
             required
             defaultValue={editing?.stock}
+            {...invalid("stock")}
           />
         </label>
         <label>
@@ -333,7 +440,7 @@ function Products({ data, editing, setEditing, send, notify }) {
               onClick={() =>
                 setColors([
                   ...colors,
-                  { name: "", auto: true, hex: colors.length ? "#7d8461" : modelColor },
+                  { name: "", auto: true, hex: nextColor() },
                 ])
               }
             >
@@ -356,6 +463,7 @@ function Products({ data, editing, setEditing, send, notify }) {
               step="1"
               placeholder="Boşsa türe göre"
               defaultValue={editing?.[n] ?? ""}
+              {...invalid(n)}
             />
           </label>
         ))}
@@ -367,51 +475,35 @@ function Products({ data, editing, setEditing, send, notify }) {
           Malzeme (ürün detayında gösterilir; boşsa türe göre)
           <input name="material" maxLength="200" defaultValue={editing?.material} placeholder="ör. Bambu iskelet, dış mekân kumaşı minder" />
         </label>
+        {error && (
+          <p className="form-error wide" role="alert">
+            {error.message}
+            {error.status !== 409 && PRODUCT_FIELD_HINTS[error.data?.field] && (
+              <>
+                <br />
+                {PRODUCT_FIELD_HINTS[error.data.field]}.
+              </>
+            )}
+          </p>
+        )}
         <button className="primary">Kaydet</button>
         {editing && (
-          <button type="button" onClick={() => setEditing(null)}>
+          <button type="button" onClick={onCancel}>
             Vazgeç
           </button>
         )}
       </form>
-      <div className="table-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>Ürün</th>
-              <th>Kategori</th>
-              <th>Fiyat</th>
-              <th>Stok</th>
-              <th>Durum</th>
-              <th>3D</th>
-              <th>İşlem</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.products.map((p) => (
-              <tr key={p._id}>
-                <td>{p.name}</td>
-                <td>{p.category}</td>
-                <td>{money(p.price)}</td>
-                <td className={p.stock <= 3 ? "warn" : ""}>{p.stock}</td>
-                <td>{PRODUCT_STATUS[p.status]}</td>
-                <td>{p.model3dUrl ? "✓" : "—"}</td>
-                <td>
-                  <button onClick={() => setEditing(p)}>Düzenle</button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
     </>
   );
 }
 
 function Categories({ data, send }) {
+  const [renaming, setRenaming] = useState(null);
+  const productCount = (c) => data.products.filter((p) => p.categoryId === c._id).length;
   return (
     <>
       <h2>Kategoriler</h2>
+      <p className="muted">Pasif kategorideki ürünler katalogda görünmez ve satın alınamaz.</p>
       <form
         className="admin-form"
         onSubmit={async (e) => {
@@ -440,8 +532,29 @@ function Categories({ data, send }) {
           <tbody>
             {data.categories.map((c) => (
               <tr key={c._id}>
-                <td>{c.name}</td>
-                <td>{data.products.filter((p) => p.categoryId === c._id).length}</td>
+                <td>
+                  {renaming === c._id ? (
+                    <form
+                      className="inline-form"
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const name = new FormData(e.target).get("name").trim();
+                        if (name === c.name) return setRenaming(null);
+                        if (await send("/api/admin/categories/" + c._id, "PATCH", { name }, "Kategori adı değişti"))
+                          setRenaming(null);
+                      }}
+                    >
+                      <input name="name" required maxLength="40" defaultValue={c.name} autoFocus aria-label="Yeni ad" />
+                      <button>Kaydet</button>
+                      <button type="button" onClick={() => setRenaming(null)}>
+                        Vazgeç
+                      </button>
+                    </form>
+                  ) : (
+                    c.name
+                  )}
+                </td>
+                <td>{productCount(c)}</td>
                 <td>{c.isActive ? "Aktif" : "Pasif"}</td>
                 <td>
                   <button
@@ -452,6 +565,20 @@ function Categories({ data, send }) {
                     }
                   >
                     {c.isActive ? "Pasif yap" : "Aktif yap"}
+                  </button>{" "}
+                  <button aria-label={c.name + " adını değiştir"} onClick={() => setRenaming(c._id)}>
+                    Adını değiştir
+                  </button>{" "}
+                  <button
+                    aria-label={c.name + " kategorisini sil"}
+                    disabled={productCount(c) > 0}
+                    title={productCount(c) ? "Önce ürünleri başka kategoriye taşıyın" : undefined}
+                    onClick={() =>
+                      confirm(`“${c.name}” kategorisi silinsin mi?`) &&
+                      send("/api/admin/categories/" + c._id, "DELETE", undefined, "Kategori silindi")
+                    }
+                  >
+                    Sil
                   </button>
                 </td>
               </tr>
@@ -463,50 +590,200 @@ function Categories({ data, send }) {
   );
 }
 
-function Orders({ data, send }) {
-  if (!data.orders.length) return <p>Henüz sipariş yok.</p>;
-  return data.orders.map((o) => (
-    <div className="order" key={o._id}>
+/* Siparişler: süzgeç, arama ve sayfalama sunucuda yapılır. */
+const ORDER_FILTERS = Object.keys(STATUS_LABELS).filter((s) => s !== "processing");
+function Orders({ api, send }) {
+  const [filter, setFilter] = useState({ status: "", q: "", page: 1 });
+  const [text, setText] = useState("");
+  const [list, setList] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+  const request = useRef(0);
+  const load = async () => {
+    const no = ++request.current;
+    const q = new URLSearchParams({ page: filter.page });
+    if (filter.status === "returns") q.set("returns", "1");
+    else if (filter.status) q.set("status", filter.status);
+    if (filter.q) q.set("q", filter.q);
+    try {
+      const r = await api("/api/admin/orders?" + q);
+      if (no !== request.current) return;
+      setList(r);
+      setError("");
+    } catch (e) {
+      if (no === request.current) setError(e.message);
+    }
+  };
+  useEffect(() => {
+    load();
+  }, [filter]);
+  const setStatus = async (o, body, question) => {
+    if (question && !confirm(question)) return;
+    setBusy(o._id);
+    await send("/api/admin/orders/" + o._id, "PATCH", body);
+    setBusy("");
+    await load();
+  };
+  return (
+    <>
+      <h2>Siparişler</h2>
+      <form
+        className="order-filter"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setFilter({ ...filter, q: text.trim(), page: 1 });
+        }}
+      >
+        <label>
+          Durum
+          <select value={filter.status} onChange={(e) => setFilter({ ...filter, status: e.target.value, page: 1 })}>
+            <option value="">Tümü</option>
+            <option value="returns">İade talebi bekleyen</option>
+            {ORDER_FILTERS.map((s) => (
+              <option key={s} value={s}>
+                {STATUS_LABELS[s]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Ara
+          <input
+            type="search"
+            value={text}
+            maxLength="80"
+            placeholder="Sipariş no, ad, telefon, ürün"
+            onChange={(e) => setText(e.target.value)}
+          />
+        </label>
+        <button className="primary">Ara</button>
+      </form>
+      {error && (
+        <p className="form-error" role="alert">
+          {error}{" "}
+          <button type="button" className="text-btn" onClick={load}>
+            Tekrar dene
+          </button>
+        </p>
+      )}
+      {!list ? (
+        !error && <p>Yükleniyor…</p>
+      ) : (
+        <>
+          <p className="muted" role="status">
+            {list.total ? `${list.total} sipariş` : filter.status || filter.q ? "Bu aramaya uyan sipariş yok." : "Henüz sipariş yok."}
+          </p>
+          {list.orders.map((o) => (
+            <OrderCard key={o._id} o={o} busy={busy === o._id} setStatus={setStatus} />
+          ))}
+          {list.pages > 1 && (
+            <nav className="pager" aria-label="Sipariş sayfaları">
+              <button
+                className="secondary"
+                disabled={list.page <= 1}
+                onClick={() => setFilter({ ...filter, page: list.page - 1 })}
+              >
+                ‹ Önceki
+              </button>
+              <span>
+                Sayfa {list.page} / {list.pages}
+              </span>
+              <button
+                className="secondary"
+                disabled={list.page >= list.pages}
+                onClick={() => setFilter({ ...filter, page: list.page + 1 })}
+              >
+                Sonraki ›
+              </button>
+            </nav>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+function OrderCard({ o, busy, setStatus }) {
+  const [returning, setReturning] = useState(false);
+  const [restock, setRestock] = useState(true);
+  const no = "#" + o._id.slice(-8).toUpperCase();
+  const next = NEXT_STATUS[o.status];
+  return (
+    <div className="order">
       <div>
         <strong>
-          #{o._id.slice(-8).toUpperCase()} · {money(o.total)}
+          {no} · {money(o.total)}
         </strong>
-        <span className="badge">{STATUS_LABELS[o.status] || o.status}</span>
+        <span className="badge">{orderStatusLabel(o)}</span>
       </div>
-      <p>{o.items.map((i) => i.name + " × " + i.quantity).join(", ")}</p>
+      <ul className="order-lines">
+        {o.items.map((i, n) => (
+          <li key={n}>
+            {i.color && <i style={{ background: i.color }} aria-hidden="true" />}
+            {i.name} × {i.quantity} · Renk: {i.colorName || "seçilmedi"} · {money(i.price * i.quantity)}
+          </li>
+        ))}
+      </ul>
+      <p className="muted">
+        Ara toplam {money(o.subtotal ?? o.total)}
+        {o.discount > 0 && ` · İndirim${o.couponCode ? ` (${o.couponCode})` : ""} −${money(o.discount)}`}
+        {` · Kargo ${o.shipping ? money(o.shipping) : "ücretsiz"}`}
+      </p>
       <p>{o.address}</p>
       <small>
-        {istanbulDate(o.createdAt)} ·{" "}
-        {o.paymentMode === "iyzico" ? "iyzico" : "Demo ödeme"}
+        {istanbulDate(o.createdAt)} · {o.paymentMode === "iyzico" ? "iyzico" : "Demo ödeme"}
       </small>
-      {o.status === "delivered" && (
-        <button
-          className="secondary"
-          onClick={() =>
-            confirm("Bu sipariş iade edildi olarak işaretlensin mi?") &&
-            send("/api/admin/orders/" + o._id, "PATCH", { status: "returned" })
-          }
-        >
+      {o.returnRequestedAt && o.status === "delivered" && (
+        <p className="warn">Müşteri iade istedi ({istanbulDate(o.returnRequestedAt)}).</p>
+      )}
+      {o.status === "returned" && (
+        <p className="muted">
+          {o.restocked ? "Ürünler stoğa geri eklendi." : "Ürünler stoğa eklenmedi."}
+          {o.paymentMode === "iyzico" && " Ödeme iadesi iyzico panelinden yapılır."}
+        </p>
+      )}
+      {o.status === "delivered" && !returning && (
+        <button className="secondary" onClick={() => setReturning(true)}>
           İade alındı olarak işaretle
         </button>
       )}
-      {NEXT_STATUS[o.status] && (
+      {returning && o.status === "delivered" && (
+        <div className="return-box">
+          <label className="check">
+            <input type="checkbox" checked={restock} onChange={(e) => setRestock(e.target.checked)} />
+            Ürünleri stoğa geri ekle (yeniden satılabilir durumdaysa)
+          </label>
+          {o.paymentMode === "iyzico" && (
+            <p className="muted">Bu işlem ödemeyi iade etmez. Ödeme iadesini iyzico panelinden ayrıca yapın.</p>
+          )}
+          <button className="primary" disabled={busy} onClick={() => setStatus(o, { status: "returned", restock })}>
+            İadeyi onayla
+          </button>
+          <button className="secondary" onClick={() => setReturning(false)}>
+            Vazgeç
+          </button>
+        </div>
+      )}
+      {next && (
         <button
           className="secondary"
+          disabled={busy}
           onClick={() =>
-            send("/api/admin/orders/" + o._id, "PATCH", {
-              status: NEXT_STATUS[o.status],
-            })
+            setStatus(
+              o,
+              { status: next },
+              `${no} siparişinin durumu “${STATUS_LABELS[next]}” olsun mu? Müşteriye bildirim gider ve bu adım geri alınamaz.`,
+            )
           }
         >
-          Durumu “{STATUS_LABELS[NEXT_STATUS[o.status]]}” yap
+          Durumu “{STATUS_LABELS[next]}” yap
         </button>
       )}
     </div>
-  ));
+  );
 }
 
-function Reports({ api, notify }) {
+function Reports({ api }) {
   const [range, setRange] = useState({ from: isoDay(-29), to: isoDay() }),
     [report, setReport] = useState(null),
     [error, setError] = useState("");
@@ -523,6 +800,9 @@ function Reports({ api, notify }) {
   useEffect(() => {
     run();
   }, []);
+  // CSV her zaman ekrandaki raporun dönemini taşır.
+  const shown = report?.range;
+  const moved = shown && (shown.from !== range.from || shown.to !== range.to);
   const pct = (v) => (v === null || v === undefined ? "Veri yok" : "%" + v);
   return (
     <>
@@ -551,22 +831,20 @@ function Reports({ api, notify }) {
           />
         </label>
         <button className="primary">Raporu getir</button>
-        <a
-          className="secondary button-link"
-          href={"/api/reports/summary.csv?" + query}
-          onClick={(e) => {
-            if (!range.from || !range.to || range.from > range.to) {
-              e.preventDefault();
-              notify(
-                !range.from || !range.to
-                  ? "Rapor için tarih aralığı seçiniz."
-                  : "Başlangıç tarihi bitiş tarihinden sonra olamaz.",
-              );
-            }
-          }}
-        >
-          CSV dışa aktar
-        </a>
+        {report && (
+          <a
+            className="secondary button-link"
+            href={`/api/reports/summary.csv?from=${shown.from}&to=${shown.to}`}
+          >
+            CSV dışa aktar ({shown.from} – {shown.to})
+          </a>
+        )}
+        {moved && (
+          <small className="warn wide" role="status">
+            Tarihleri değiştirdiniz. Tablo ve CSV hâlâ {shown.from} – {shown.to} dönemini gösteriyor; yenilemek için
+            “Raporu getir”e basın.
+          </small>
+        )}
       </form>
       {error && <p className="form-error" role="alert">{error}</p>}
       {report && (
@@ -662,11 +940,15 @@ function Users({ data, user, send }) {
                   <select
                     value={u.role}
                     aria-label={u.name + " rolü"}
-                    onChange={(e) =>
-                      send("/api/admin/users/" + u._id, "PATCH", {
-                        role: e.target.value,
-                      })
-                    }
+                    onChange={(e) => {
+                      const role = e.target.value;
+                      if (
+                        confirm(
+                          `${u.name} (${u.email}) kullanıcısının rolü “${ROLE_LABELS[u.role]}” yerine “${ROLE_LABELS[role]}” olsun mu?`,
+                        )
+                      )
+                        send("/api/admin/users/" + u._id, "PATCH", { role });
+                    }}
                   >
                     {Object.entries(ROLE_LABELS).map(([r, l]) => (
                       <option key={r} value={r}>
@@ -690,7 +972,7 @@ function Users({ data, user, send }) {
    SRS'teki teknik kimlik (ör. num_shipping_fee) yalnızca ipucu (title) olarak tutulur. */
 const FIELDS = [
   ["commerce", "shippingFee", "Kargo bedeli (TL)", "number", 0.01, "Ödeme ekranında eklenen standart kargo ücreti.", "num_shipping_fee"],
-  ["commerce", "freeShipThreshold", "Ücretsiz kargo alt limiti (TL)", "number", 0.01, "Sepet bu tutarı geçince kargo ücretsiz olur. 0 yazarsanız kural kapanır.", "num_free_ship_threshold"],
+  ["commerce", "freeShipThreshold", "Ücretsiz kargo alt limiti (TL)", "number", 0.01, "Sepet bu tutara ulaşınca kargo ücretsiz olur. 0 yazarsanız kural kapanır.", "num_free_ship_threshold"],
   ["commerce", "couponEnabled", "İndirim kodu alanı", "checkbox", null, "Açıkken müşteriler ödeme ekranında indirim kodu girebilir.", "chk_coupon_enabled"],
   ["commerce", "pageSize", "Katalogda sayfa başına ürün", "number", 1, "Katalog sayfasında bir seferde listelenen ürün sayısı.", "num_page_size"],
   ["commerce", "inventoryGate", "Stok kontrolü", "checkbox", null, "Güvenlik gereği her zaman açıktır; stokta olmayan ürün satılamaz.", "chk_inventory_gate"],
@@ -704,16 +986,35 @@ const FIELDS = [
   ["preview", "loadTargetSec", "3D yükleme hedef süresi (sn)", "number", 1, "Fotoğraf ve 3D modelin yüklenmesi için hedeflenen süre.", "num_preview_load_sec"],
   ["preview", "saveLayoutEnabled", "Yerleşimi hesaba kaydetme", "checkbox", null, "Üyeler 3D yerleşimlerini hesaplarına kaydedebilir.", "chk_save_layout_enabled"],
 ];
+/* Sayısal ayarların kabul edilen aralığı (server/rules.js ile aynı). */
+const LIMITS = {
+  "commerce.shippingFee": [0, 10000000],
+  "commerce.freeShipThreshold": [0, 10000000],
+  "commerce.pageSize": [1, 100],
+  "commerce.lowStockThreshold": [0, 1000],
+  "analytics.abandonmentHours": [1, 720],
+  "analytics.eventRetentionDays": [1, 3650],
+  "preview.maxPhotoMb": [1, 15],
+  "preview.loadTargetSec": [1, 60],
+};
 const GROUP_LABELS = { commerce: "Ürün ve sipariş", analytics: "Analitik", preview: "3D önizleme" };
 const TIMEZONES = { "Europe/Istanbul": "Türkiye saati (Europe/Istanbul)", UTC: "Evrensel saat (UTC)" };
 
 function Settings({ api, notify, refresh }) {
   const [s, setS] = useState(null),
-    [coupons, setCoupons] = useState([]);
+    [coupons, setCoupons] = useState([]),
+    // latest: sunucudaki son değerler; başka yönetici değiştirdiyse s'den farklıdır.
+    [latest, setLatest] = useState(null),
+    [error, setError] = useState(null);
+  const show = (settings) => {
+    setS(settings);
+    setLatest(settings);
+    setError(null);
+  };
   const load = () =>
     Promise.all([api("/api/admin/settings"), api("/api/admin/coupons")])
       .then(([a, b]) => {
-        setS(a);
+        show(a);
         setCoupons(b);
       })
       .catch((e) => notify(e.message));
@@ -734,22 +1035,47 @@ function Settings({ api, notify, refresh }) {
         className="admin-form settings-form"
         onSubmit={async (e) => {
           e.preventDefault();
-          const body = { commerce: {}, analytics: {}, preview: {} };
+          // Yalnızca bu formda değiştirilen alanlar gider; diğer yöneticinin
+          // bu arada değiştirdiği ayar eski hâline dönmez.
+          const body = { base: {} };
           const form = e.target;
           for (const [g, k, , type] of FIELDS) {
             const el = form.elements[`${g}.${k}`];
-            body[g][k] =
-              type === "checkbox" ? el.checked : type === "number" ? Number(el.value) : el.value;
+            const v = type === "checkbox" ? el.checked : type === "number" ? Number(el.value) : el.value;
+            if (v === s[g][k]) continue;
+            (body[g] ||= {})[k] = v;
+            (body.base[g] ||= {})[k] = latest[g][k];
           }
+          if (Object.keys(body).length === 1) return notify("Değişiklik yapılmadı.");
           try {
-            setS(await api("/api/admin/settings", { method: "PUT", body: JSON.stringify(body) }));
+            show(await api("/api/admin/settings", { method: "PUT", body: JSON.stringify(body) }));
             refresh();
             notify("Ayarlar kaydedildi");
           } catch (err) {
-            notify(err.message);
+            if (err.data?.settings) setLatest(err.data.settings);
+            setError(err);
           }
         }}
       >
+        {error && (
+          <div className="form-error wide" role="alert">
+            {error.message}
+            <ul>
+              {(error.data?.fields || []).map((f) => {
+                const [g, k] = f.split(".");
+                const label = FIELDS.find((x) => x[0] === g && x[1] === k)?.[2] || f;
+                return (
+                  <li key={f}>
+                    {label}
+                    {error.data.settings
+                      ? `: şu anki değer ${fmtValue(f, error.data.settings[g][k])}. Yeniden kaydederseniz sizin değeriniz geçerli olur.`
+                      : LIMITS[f] && `: ${LIMITS[f][0]}–${LIMITS[f][1].toLocaleString("tr-TR")} arasında olmalı`}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
         {["commerce", "analytics", "preview"].map((g) => (
           <fieldset key={g}>
             <legend>{GROUP_LABELS[g]}</legend>
@@ -768,7 +1094,16 @@ function Settings({ api, notify, refresh }) {
                   {hint && <small className="setting-hint">{hint}</small>}
                 </span>
                 {type === "number" && (
-                  <input type="number" name={`${g}.${k}`} min="0" step={step} defaultValue={s[g][k]} required />
+                  <input
+                    type="number"
+                    name={`${g}.${k}`}
+                    min={LIMITS[`${g}.${k}`][0]}
+                    max={LIMITS[`${g}.${k}`][1]}
+                    step={step}
+                    defaultValue={s[g][k]}
+                    aria-invalid={error?.data?.fields?.includes(`${g}.${k}`) || undefined}
+                    required
+                  />
                 )}
                 {type === "select" && (
                   <select name={`${g}.${k}`} defaultValue={s[g][k]}>
@@ -884,14 +1219,20 @@ const EVENT_LABELS = {
   file_upload: "Dosya yüklendi",
   model3d_generate: "Fotoğraftan 3D üretildi",
   stock_price_change: "Fiyat / stok değişti",
-  stock_change: "Satışla stok düştü",
+  stock_change: "Satış / iade ile stok değişti",
   category_create: "Kategori eklendi",
   category_update: "Kategori güncellendi",
+  category_delete: "Kategori silindi",
   coupon_create: "İndirim kodu eklendi",
   coupon_update: "İndirim kodu güncellendi",
   order_status: "Sipariş durumu değişti",
   payment_verification: "Ödeme doğrulama",
   role_update: "Rol değişikliği",
+  login_failed: "Başarısız giriş",
+  password_change: "Şifre değiştirildi",
+  password_reset_request: "Şifre sıfırlama istendi",
+  password_reset: "Şifre sıfırlandı",
+  email_change: "E-posta değiştirildi",
   unauthorized_access: "Yetkisiz erişim denemesi",
 };
 const RESULT_LABELS = {
@@ -912,6 +1253,8 @@ const KEY_LABELS = {
   url: "Dosya",
   imageUrl: "Kaynak fotoğraf",
   description: "Açıklama",
+  material: "Malzeme",
+  email: "E-posta",
   color: "Model rengi",
   colors: "Renk seçenekleri",
   model3dUrl: "3D model",
@@ -977,7 +1320,11 @@ const changesOf = (r) => {
     }));
 };
 const resultLabel = (v) =>
-  String(v).startsWith("order:") ? "Satış (sipariş ödemesi)" : RESULT_LABELS[v] || v;
+  String(v).startsWith("order:")
+    ? "Satış (sipariş ödemesi)"
+    : String(v).startsWith("return:")
+      ? "İade"
+      : RESULT_LABELS[v] || v;
 
 function Audit({ api, notify }) {
   const [rows, setRows] = useState(null),
@@ -1053,7 +1400,7 @@ function Audit({ api, notify }) {
                       )}
                     </td>
                     <td>
-                      <span className={"badge result-" + (r.result === "ok" || String(r.result).startsWith("order:") ? "ok" : "warn")}>
+                      <span className={"badge result-" + (r.result === "ok" || /^(order|return):/.test(r.result) ? "ok" : "warn")}>
                         {resultLabel(r.result)}
                       </span>
                     </td>

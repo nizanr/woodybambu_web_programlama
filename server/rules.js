@@ -6,11 +6,14 @@ export const MSG = {
   // VAL-003 müşteriye gösterilen hâli: kaç adet alınabileceği açıkça yazılır.
   stockLimit: (n) => n > 0 ? `Bu üründen en fazla ${n} adet alabilirsiniz.` : "Bu ürün şu anda stokta yok.",
   VAL004: "Bu ürün şu anda satın alınamıyor.",
+  payConflict:
+    "Ödemeniz alındı ancak ürün stokta kalmadığı için siparişiniz tamamlanamadı. Ödemeniz iade edilecek.",
+  cartChanged: "Sepetinizdeki ürünler veya fiyatlar değişti. Yeni toplamı kontrol edip tekrar onaylayın.",
   VAL005: "Teslimat adresinizi tamamlayınız.",
   VAL006: "Devam etmek için gerekli metinleri onaylayınız.",
   VAL007: "Ödemeniz tamamlanamadı; siparişiniz ödenmiş sayılmadı.",
   VAL008: "Ödeme doğrulanıyor.",
-  VAL009: "Fiyat sıfırdan büyük ve stok negatif olmayan tam sayı olmalıdır.",
+  VAL009: "Fiyat en az 0,01 TL ve en çok iki ondalık basamaklı, stok ise negatif olmayan tam sayı olmalıdır.",
   VAL010: "Bu işlem için yetkiniz yok.",
   VAL011: "Başlangıç tarihi bitiş tarihinden sonra olamaz.",
   VAL012: "Rapor için tarih aralığı seçiniz.",
@@ -94,6 +97,23 @@ export function validateSettings(body) {
   }
   return { errors, values: out };
 }
+
+/* E-posta biçimi: tek @, noktayla ayrılmış geçerli alan adı, art arda nokta yok. */
+const EMAIL =
+  /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i;
+export const validEmail = (v) => typeof v === "string" && v.trim().length <= 254 && EMAIL.test(v.trim());
+
+/* Yeni şifre kuralı. bcrypt yalnızca ilk 72 baytı kullanır; daha uzun şifrenin
+   sonu sessizce yok sayılmasın diye sınır burada uygulanır. */
+export const passwordError = (v) => {
+  if (typeof v !== "string" || v.length < 8) return "Şifre en az 8 karakter olmalıdır.";
+  if (new TextEncoder().encode(v).length > 72)
+    return "Şifre en fazla 72 karakter olabilir (ç, ğ, ş gibi harfler 2 karakter sayılır).";
+  return null;
+};
+
+export const validPrice = (v) =>
+  Number.isFinite(v) && v >= 0.01 && v <= 1e7 && Math.abs(v * 100 - Math.round(v * 100)) < 1e-6;
 
 /* BR-003 — parasal hesaplama, kuruş cinsinden tam sayılarla yapılır. */
 export const toKurus = (v) => Math.round(v * 100);
