@@ -3,7 +3,7 @@ import { api } from "./util.js";
 import { infoHref } from "./Info.jsx";
 import { MSG, passwordError, validEmail } from "../server/rules.js";
 
-/* Giriş, üyelik ve şifre yenileme formları. Hata formun içinde kalır. */
+/* Giriş, üyelik ve şifre yenileme formları */
 
 function useForm(send) {
   const [busy, setBusy] = useState(false);
@@ -29,8 +29,7 @@ const FormError = ({ id, text }) => (
   </p>
 );
 
-/* mode: "login" | "register". Çağıran taraf key={mode} verir; böylece girişte
-   yazılan şifre üyelik formuna taşınmaz. */
+
 export function AuthForm({ mode, notice, onDone }) {
   const login = mode === "login";
   const f = useForm(async (body) => {

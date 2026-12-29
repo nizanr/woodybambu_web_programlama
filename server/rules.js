@@ -1,9 +1,7 @@
-/* SRS 3.3 — sistem validasyon mesajları (VAL-xxx). */
 export const MSG = {
   VAL001: "Geçerli bir e-posta adresi giriniz.",
   VAL002: "Bu e-posta adresiyle kayıtlı bir hesap bulunmaktadır.",
   VAL003: "Seçilen miktar kullanılabilir stok aralığında olmalıdır.",
-  // VAL-003 müşteriye gösterilen hâli: kaç adet alınabileceği açıkça yazılır.
   stockLimit: (n) => n > 0 ? `Bu üründen en fazla ${n} adet alabilirsiniz.` : "Bu ürün şu anda stokta yok.",
   VAL004: "Bu ürün şu anda satın alınamıyor.",
   payConflict:
@@ -23,7 +21,6 @@ export const MSG = {
   VAL016: "Lütfen JPEG veya PNG biçiminde bir fotoğraf yükleyiniz.",
   VAL017: "Fotoğraf yüklenemedi; dosya boyutu sınırı aşıldı veya dosya okunamadı.",
   VAL018: "Bu ürün için 3D önizleme şu anda kullanılamıyor.",
-  // VAL-019: önizleme herkese açık; kaydetme/satın alma hesap ister.
   VAL019: "Yerleşimi kaydetmek veya satın almak için hesap oluşturup giriş yapınız.",
   VAL020: "Kayıtlı yerleşim bulunamadı.",
   VAL021: "Balkon eni ve derinliği 50–2000 cm arasında tam sayı olmalıdır.",
@@ -32,23 +29,23 @@ export const MSG = {
 /* SRS 5 — parametre varsayılanları (onay bekleyenler “önerilen başlangıç kuralı”). */
 export const DEFAULT_SETTINGS = {
   commerce: {
-    shippingFee: 300, // num_shipping_fee (DEC-02)
+    shippingFee: 300, // num_shipping_fee 
     freeShipThreshold: 10000, // num_free_ship_threshold, 0 → kural kapalı
     couponEnabled: false, // chk_coupon_enabled
     pageSize: 8, // num_page_size
     inventoryGate: true, // chk_inventory_gate — kapatılamaz
-    lowStockThreshold: 3, // Bildirim eşiği (SRS 7, onay bekliyor)
+    lowStockThreshold: 3, // Bildirim eşiği 
   },
   analytics: {
     abandonmentHours: 24, // num_abandonment_hours
-    eventRetentionDays: 180, // num_event_retention_days (DEC-04)
+    eventRetentionDays: 180, // num_event_retention_days 
     optionalAnalytics: true, // chk_optional_analytics
     reportTimezone: "Europe/Istanbul", // cmb_report_timezone
   },
   preview: {
     enabled: true, // chk_preview_enabled
-    maxPhotoMb: 8, // num_max_photo_mb (DEC-08)
-    loadTargetSec: 5, // num_preview_load_sec (NFR-11)
+    maxPhotoMb: 8, // num_max_photo_mb 
+    loadTargetSec: 5, // num_preview_load_sec 
     saveLayoutEnabled: true, // chk_save_layout_enabled
   },
 };
@@ -98,13 +95,11 @@ export function validateSettings(body) {
   return { errors, values: out };
 }
 
-/* E-posta biçimi: tek @, noktayla ayrılmış geçerli alan adı, art arda nokta yok. */
 const EMAIL =
   /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i;
 export const validEmail = (v) => typeof v === "string" && v.trim().length <= 254 && EMAIL.test(v.trim());
 
-/* Yeni şifre kuralı. bcrypt yalnızca ilk 72 baytı kullanır; daha uzun şifrenin
-   sonu sessizce yok sayılmasın diye sınır burada uygulanır. */
+
 export const passwordError = (v) => {
   if (typeof v !== "string" || v.length < 8) return "Şifre en az 8 karakter olmalıdır.";
   if (new TextEncoder().encode(v).length > 72)
@@ -115,7 +110,6 @@ export const passwordError = (v) => {
 export const validPrice = (v) =>
   Number.isFinite(v) && v >= 0.01 && v <= 1e7 && Math.abs(v * 100 - Math.round(v * 100)) < 1e-6;
 
-/* BR-003 — parasal hesaplama, kuruş cinsinden tam sayılarla yapılır. */
 export const toKurus = (v) => Math.round(v * 100);
 export const fromKurus = (k) => Math.round(k) / 100;
 export function priceSummary(lines, commerce, coupon) {
@@ -144,7 +138,7 @@ export function priceSummary(lines, commerce, coupon) {
   };
 }
 
-/* BR-009 — sipariş durum geçişleri; geriye veya atlayarak geçiş yok. */
+/* sipariş durum geçişleri */
 export const ORDER_TRANSITIONS = {
   paid: ["preparing"],
   demo_paid: ["preparing"],
@@ -155,7 +149,7 @@ export const ORDER_TRANSITIONS = {
 export const canTransition = (from, to) =>
   (ORDER_TRANSITIONS[from] || []).includes(to);
 
-/* BR-018 — rapor tarihlerini seçili saat diliminde gün başlangıcına çevirir. */
+/* rapor tarihlerini seçili saat diliminde gün başlangıcına çevirir. */
 function tzOffsetMs(date, timeZone) {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("en-US", {

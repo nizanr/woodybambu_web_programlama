@@ -1,7 +1,5 @@
 /* Renk adlandırma: HEX kodunu en yakın Pantone TCX (Fashion, Home +
-   Interiors) rengine eşler. Hem sunucu hem yönetim paneli kullanır.
-   Eşleme CIELAB uzayında en küçük ΔE ile yapılır; sonuç temsilidir,
-   ekran rengi fiziksel Pantone kartelasıyla birebir aynı olmayabilir. */
+   Interiors) rengine eşler. */
 import { getNearestPantone } from "pantone-tcx";
 import { distinctColorNames, misnamed, turkishColorName } from "./colorNames.js";
 

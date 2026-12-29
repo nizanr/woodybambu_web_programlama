@@ -2,14 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 
-/* Ürün fotoğrafları ve 3D model dosyaları için dosya deposu.
-   MongoDB Atlas'ın ücretsiz kotası (512 MB) dolmasın diye dosyalar
-   veritabanına yazılmaz:
-   - CLOUDINARY_URL tanımlıysa (cloudinary://<api_key>:<api_secret>@<cloud_name>)
-     dosyalar Cloudinary'ye yüklenir ve kalıcı HTTPS adresi döner.
-   - Tanımlı değilse, geliştirme ve testlerde dosyalar yerel diske
-     (UPLOAD_DIR, varsayılan ./uploads) yazılır ve /uploads/… adresinden sunulur.
-     Üretimde (Render) disk kalıcı olmadığı için bu durumda yükleme kapalıdır. */
+
 
 export const UPLOAD_PATH = /^\/uploads\/[a-zA-Z0-9_-]+\.(png|jpg|webp|glb)$/;
 export const uploadDir = () => path.resolve(process.env.UPLOAD_DIR || "uploads");
@@ -24,7 +17,7 @@ export const storageMode = () =>
 
 const EXT = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "model/gltf-binary": "glb" };
 
-/* İçerikten dosya türü: uzantıya ya da istemcinin bildirdiği türe güvenilmez. */
+
 export function sniffFile(buf) {
   if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
   if (buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])))
@@ -35,7 +28,7 @@ export function sniffFile(buf) {
   return null;
 }
 
-/* Dosyayı depoya yazar, herkese açık adresini döner. */
+
 export async function saveFile(buf, type) {
   const ext = EXT[type];
   if (!ext) throw Error("Desteklenmeyen dosya türü");
@@ -73,7 +66,7 @@ export async function saveFile(buf, type) {
   return `/uploads/${name}.${ext}`;
 }
 
-/* Yerel depodaki bir dosyayı okur (fotoğraftan 3D için data: adresine çevrilir). */
+
 export async function readLocal(url) {
   if (!UPLOAD_PATH.test(url)) return null;
   return fs.readFile(path.join(uploadDir(), path.basename(url))).catch(() => null);

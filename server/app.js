@@ -296,10 +296,6 @@ export function createApp(uri, { paymentClient } = {}) {
   };
   const TOO_MANY = "Çok fazla deneme. 10 dakika sonra tekrar deneyin.";
   const sha = (v) => crypto.createHash("sha256").update(v).digest("hex");
-  /* Şifremi unuttum: tek kullanımlık, 1 saat geçerli bağlantı yalnızca
-     hesabın e-postasına gider. Hesabın var olup olmadığı yanıttan anlaşılmaz.
-     RESEND_API_KEY tanımlı değilse üyeye gönderilemediği açıkça söylenir ve
-     Admin uyarılır; bağlantı hiçbir bildirimde ya da kayıtta yer almaz. */
   const FORGOT_OK = "Bu e-posta adresiyle bir hesap varsa şifre sıfırlama bağlantısı gönderildi.";
   const FORGOT_OFF =
     "Şifre sıfırlama e-postası şu anda gönderilemiyor. Lütfen daha sonra tekrar deneyin.";

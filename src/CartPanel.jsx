@@ -7,7 +7,6 @@ import { ColorImage } from "./ProductImage.jsx";
 /* Sepet ve ödeme adımı. Sepet satırı ürün + renktir. */
 
 export const lineKey = (i) => i.productId + "|" + (i.color || "");
-/** Bu satır için alınabilecek adet: stok, aynı ürünün diğer renkleriyle ortaktır. */
 export const roomOf = (cart, line) =>
   line.stock -
   cart.items
