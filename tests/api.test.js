@@ -904,3 +904,16 @@ test("'çok sevilen' badge goes to the best-selling product only", async () => {
   assert.ok(popular.length <= 1);
   if (popular.length) assert.equal(popular[0]._id, p.id);
 });
+
+test("visitor counter: one browser counts once and leaves after 15 seconds", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const count = async (id) =>
+    (await request(app).get("/api/visitors/count" + (id ? "?id=" + id : "")).expect(200)).body.count;
+  assert.equal(await count("a"), 1);
+  assert.equal(await count("a"), 1);
+  assert.equal(await count("b"), 2);
+  t.mock.timers.tick(10000);
+  assert.equal(await count("a"), 2);
+  t.mock.timers.tick(6000);
+  assert.equal(await count("a"), 1); // b 16 saniyedir sessiz
+});
