@@ -2252,15 +2252,13 @@ export function createApp(uri, { paymentClient } = {}) {
     res.send("﻿" + lines.map((l) => l.map(esc).join(";")).join("\n"));
   });
 
-  /* ─── Canlı ziyaretçi sayacı (SSE) ─── */
+  /*  Canlı ziyaretçi sayacı (SSE) */
   const visitors = new Set();
   const broadcast = () => {
     const data = `data: ${JSON.stringify({ count: visitors.size })}\n\n`;
     for (const res of visitors) res.write(data);
   };
-  // Render vb. vekil sunucular boşta kalan bağlantıyı keser ve yanıtı
-  // tamponlayabilir: tampon kapatılır, 20 sn'de bir yorum satırı (kalp atışı)
-  // gönderilir, istemci kopunca 5 sn sonra yeniden bağlanır (madde 15).
+  
   app.get("/api/visitors/stream", (req, res) => {
     res.writeHead(200, {
       "Content-Type": "text/event-stream",
@@ -2281,9 +2279,14 @@ export function createApp(uri, { paymentClient } = {}) {
       broadcast();
     });
   });
-  app.get("/api/visitors/count", (req, res) =>
-    res.json({ count: visitors.size }),
-  );
+  const seen = new Map();
+app.get("/api/visitors/count", (req, res) => {
+  const now = Date.now();
+  const id = String(req.query.id || "").slice(0, 40);
+  if (id) seen.set(id, now);
+  for (const [k, t] of seen) if (now - t > 25000) seen.delete(k);
+  res.json({ count: seen.size });
+});
 
   app.use("/api", (req, res) => fail(res, 404, "Bulunamadı"));
   app.use((e, req, res, next) => {

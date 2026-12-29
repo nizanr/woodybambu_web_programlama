@@ -92,8 +92,26 @@ function useNavbarScroll() {
   });
 }
 
-/* ─── Live Visitor Count Hook (SSE) ─── */
+/* Canlı Ziyaretçi Sayacı (SSE) ─── */
 function useVisitorCount() {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    let id = localStorage.getItem("ziyaretci");
+    if (!id) {
+      id = Math.random().toString(36).slice(2) + Date.now();
+      localStorage.setItem("ziyaretci", id);
+    }
+    const ask = () =>
+      api("/api/visitors/count?id=" + id)
+        .then((d) => setCount(d.count))
+        .catch(() => {});
+    ask();
+    const timer = setInterval(ask, 10000);
+    return () => clearInterval(timer);
+  }, []);
+  return count;
+}
+
   const [count, setCount] = useState(0);
   useEffect(() => {
     let es;
@@ -106,7 +124,7 @@ function useVisitorCount() {
         } catch {}
       };
       // Bağlantı koparsa EventSource kendisi yeniden bağlanır; sayı donmaz
-      // (madde 15). Bu arada son sayı sunucudan bir kez okunur.
+      // Bu arada son sayı sunucudan bir kez okunur.
       es.onerror = () => {
         fetch('/api/visitors/count').then(r => r.json()).then(d => {
           if (Number.isInteger(d.count)) setCount(d.count);
@@ -392,7 +410,7 @@ function App() {
     }).catch(() => {});
   };
   /* Sitede geçirilen süre: yalnızca analitik izni verilmişse, sayfa/ürün
-     değiştiğinde veya sekme gizlenirken gönderilir (BR-015). */
+     değiştiğinde veya sekme gizlenirken gönderilir. */
   const dwellKey =
     modal === "studio" ? "studio" : modal === "detail" ? "product" : modal === "cart" ? "cart"
     : page === "home" ? "home" : "other";

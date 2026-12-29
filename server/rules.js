@@ -26,7 +26,7 @@ export const MSG = {
   VAL021: "Balkon eni ve derinliği 50–2000 cm arasında tam sayı olmalıdır.",
 };
 
-/* SRS 5 — parametre varsayılanları (onay bekleyenler “önerilen başlangıç kuralı”). */
+/* parametre varsayılanları (onay bekleyenler “önerilen başlangıç kuralı”). */
 export const DEFAULT_SETTINGS = {
   commerce: {
     shippingFee: 300, // num_shipping_fee 

@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { money } from "./util.js";
 import { kindOf, sizeOf } from "../server/balcony.js";
 
-/* FR-034 — Balkon ölçüsüne göre mobilya önerisi.
+/* Balkon ölçüsüne göre mobilya önerisi.
    Kullanıcı balkonun enini ve derinliğini (cm) girer; sunucu yürüme payı
    bırakarak sığan ürünleri ve takımları döndürür (BR-025). Seçilen öneri
    kuşbakışı plan üzerinde gösterilir. */
@@ -35,7 +35,7 @@ function Plan({ balcony, option }) {
   const { width: W, depth: D } = balcony;
   const pad = Math.max(W, D) * 0.06;
   const fit = option?.fit;
-  // Yazı boyu planın büyüklüğüyle orantılı: küçük balkonda dev yazı olmaz (madde 18).
+  // Yazı boyu planın büyüklüğüyle orantılı: küçük balkonda dev yazı olmaz .
   const font = Math.max(W, D) * 0.045;
   return (
     <svg
