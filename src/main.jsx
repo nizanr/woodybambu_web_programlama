@@ -92,21 +92,25 @@ function useNavbarScroll() {
   });
 }
 
-/* Canlı Ziyaretçi Sayacı (SSE) ─── */
+/* Canlı ziyaretçi sayacı: açık olan her tarayıcı 5 saniyede bir "buradayım"
+   der. Aynı tarayıcının birden çok sekmesi tek kişi sayılır. */
 function useVisitorCount() {
   const [count, setCount] = useState(0);
   useEffect(() => {
-    let id = localStorage.getItem("ziyaretci");
-    if (!id) {
-      id = Math.random().toString(36).slice(2) + Date.now();
+    const newId = () => Math.random().toString(36).slice(2) + Date.now();
+    let id;
+    try {
+      id = localStorage.getItem("ziyaretci") || newId();
       localStorage.setItem("ziyaretci", id);
+    } catch {
+      id = newId(); // tarayıcı kaydı kapalıysa bu ziyaret için geçici kimlik
     }
     const ask = () =>
       api("/api/visitors/count?id=" + id)
         .then((d) => setCount(d.count))
         .catch(() => {});
     ask();
-    const timer = setInterval(ask, 10000);
+    const timer = setInterval(ask, 5000);
     return () => clearInterval(timer);
   }, []);
   return count;

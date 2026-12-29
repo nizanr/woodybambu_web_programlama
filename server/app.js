@@ -2252,41 +2252,17 @@ export function createApp(uri, { paymentClient } = {}) {
     res.send("﻿" + lines.map((l) => l.map(esc).join(";")).join("\n"));
   });
 
-  /*  Canlı ziyaretçi sayacı (SSE) */
-  const visitors = new Set();
-  const broadcast = () => {
-    const data = `data: ${JSON.stringify({ count: visitors.size })}\n\n`;
-    for (const res of visitors) res.write(data);
-  };
-  
-  app.get("/api/visitors/stream", (req, res) => {
-    res.writeHead(200, {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no",
-    });
-    res.flushHeaders?.();
-    res.write(`retry: 5000\n`);
-    visitors.add(res);
-    res.write(`data: ${JSON.stringify({ count: visitors.size })}\n\n`);
-    broadcast();
-    const beat = setInterval(() => res.write(`: canlı\n\n`), 20000);
-    beat.unref?.();
-    req.on("close", () => {
-      clearInterval(beat);
-      visitors.delete(res);
-      broadcast();
-    });
+  /* Canlı ziyaretçi sayacı: tarayıcı 5 saniyede bir kimliğiyle sorar. 15 saniye
+     ses gelmeyen ziyaretçi ayrılmış sayılır ve sayı düşer. */
+  const VISITOR_TIMEOUT_MS = 15000;
+  const seen = new Map(); // kimlik → son görülme zamanı
+  app.get("/api/visitors/count", (req, res) => {
+    const now = Date.now();
+    const id = String(req.query.id || "").slice(0, 40);
+    if (id) seen.set(id, now);
+    for (const [k, t] of seen) if (now - t > VISITOR_TIMEOUT_MS) seen.delete(k);
+    res.json({ count: seen.size });
   });
-  const seen = new Map();
-app.get("/api/visitors/count", (req, res) => {
-  const now = Date.now();
-  const id = String(req.query.id || "").slice(0, 40);
-  if (id) seen.set(id, now);
-  for (const [k, t] of seen) if (now - t > 25000) seen.delete(k);
-  res.json({ count: seen.size });
-});
 
   app.use("/api", (req, res) => fail(res, 404, "Bulunamadı"));
   app.use((e, req, res, next) => {
