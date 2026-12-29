@@ -193,7 +193,7 @@ test("WB-03/17/74: phone layout: close button reachable, touch targets and text 
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);
   const small = await page.evaluate(() =>
-    [".benefits small", ".product-meta small", ".footer-bottom", ".stock-label"].map((s) =>
+    [".benefits small", ".product-meta small", ".stock-label"].map((s) =>
       parseFloat(getComputedStyle(document.querySelector(s)).fontSize),
     ),
   );

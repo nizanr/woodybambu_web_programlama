@@ -1223,52 +1223,6 @@ function App() {
           </section>}
         </main>
       )}
-      <footer hidden={panelView}>
-        <div className="footer-top">
-          <div>
-            <a className="brand" href="/" onClick={(e) => { e.preventDefault(); goHome(); }}>
-              <span className="brand-symbol">✳</span>
-              <span>
-                woody<span className="brand-bottom">bambu.</span>
-              </span>
-            </a>
-            <p>Güzel anlar, açık havada başlar.</p>
-          </div>
-          <div>
-            <strong>Keşfet</strong>
-            <button onClick={collection}>Koleksiyon</button>
-            {previewOn && (
-              <button onClick={() => openStudio(products[0])}>3D tasarım stüdyosu</button>
-            )}
-          </div>
-          <div>
-            <strong>Hesabın</strong>
-            <button onClick={() => setModal(user ? "account" : "login")} disabled={user === undefined}>
-              {user ? "Hesabım" : "Giriş / Üyelik"}
-            </button>
-            {!isStaff && user && <button onClick={openOrders}>Siparişlerim</button>}
-          </div>
-          <div>
-            <strong>Yardım</strong>
-            {Object.entries(INFO_PAGES).map(([k, v]) => (
-              <a key={k} href={infoHref(k)} onClick={(e) => { e.preventDefault(); openInfo(k); }}>
-                {v.title}
-              </a>
-            ))}
-          </div>
-          <div>
-            <strong>Birlikte tasarlayalım.</strong>
-            <p>Bahçen için yeni bir başlangıç.</p>
-            <button onClick={openAbout}>
-              Hikâyemizi keşfet ↗
-            </button>
-          </div>
-        </div>
-        <div className="footer-bottom">
-          <span>© {new Date().getFullYear()} Woody Bambu</span>
-          <span>Web Programlama Projesi · Nisa Nur Çakır & Zeynep Ulusoy</span>
-        </div>
-      </footer>
       {settings?.analytics.optionalAnalytics && consent === null && !isStaff && !modal && (
         <div className="consent" role="region" aria-label="Analitik izni">
           <p>
