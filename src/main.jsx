@@ -112,34 +112,6 @@ function useVisitorCount() {
   return count;
 }
 
-  const [count, setCount] = useState(0);
-  useEffect(() => {
-    let es;
-    try {
-      es = new EventSource('/api/visitors/stream');
-      es.onmessage = (e) => {
-        try {
-          const data = JSON.parse(e.data);
-          if (Number.isInteger(data.count)) setCount(data.count);
-        } catch {}
-      };
-      // Bağlantı koparsa EventSource kendisi yeniden bağlanır; sayı donmaz
-      // Bu arada son sayı sunucudan bir kez okunur.
-      es.onerror = () => {
-        fetch('/api/visitors/count').then(r => r.json()).then(d => {
-          if (Number.isInteger(d.count)) setCount(d.count);
-        }).catch(() => {});
-      };
-    } catch {
-      fetch('/api/visitors/count').then(r => r.json()).then(d => {
-        if (Number.isInteger(d.count)) setCount(d.count);
-      }).catch(() => {});
-    }
-    return () => es?.close();
-  }, []);
-  return count;
-}
-
 /* Adres çubuğu ↔ ekran: bilgi sayfaları ?sayfa=, katalog süzgeçleri
    ?kategori= &ara= &sirala=. Böylece yenileme, geri tuşu ve paylaşım çalışır. */
 const ABOUT = "hikayemiz";
