@@ -101,13 +101,24 @@ function useVisitorCount() {
       id = Math.random().toString(36).slice(2) + Date.now();
       localStorage.setItem("ziyaretci", id);
     }
+    const tab = Math.random().toString(36).slice(2);
+    const query = "?id=" + id + "&tab=" + tab;
     const ask = () =>
-      api("/api/visitors/count?id=" + id)
+      api("/api/visitors/count" + query)
         .then((d) => setCount(d.count))
         .catch(() => {});
+    const leave = () => navigator.sendBeacon("/api/visitors/leave" + query);
+    // Geri tuşuyla önbellekten dönen sayfa yeniden sayılır.
+    const back = (e) => e.persisted && ask();
     ask();
-    const timer = setInterval(ask, 10000);
-    return () => clearInterval(timer);
+    const timer = setInterval(ask, 3000);
+    window.addEventListener("pagehide", leave);
+    window.addEventListener("pageshow", back);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("pagehide", leave);
+      window.removeEventListener("pageshow", back);
+    };
   }, []);
   return count;
 }

@@ -2279,14 +2279,21 @@ export function createApp(uri, { paymentClient } = {}) {
       broadcast();
     });
   });
+  // Anahtar "ziyaretçi|sekme": aynı tarayıcının iki sekmesi tek kişi sayılır.
   const seen = new Map();
-app.get("/api/visitors/count", (req, res) => {
-  const now = Date.now();
-  const id = String(req.query.id || "").slice(0, 40);
-  if (id) seen.set(id, now);
-  for (const [k, t] of seen) if (now - t > 25000) seen.delete(k);
-  res.json({ count: seen.size });
-});
+  const part = (v) => String(v || "").slice(0, 40);
+  const visitKey = (q) => part(q.id) + "|" + part(q.tab);
+  app.get("/api/visitors/count", (req, res) => {
+    const now = Date.now();
+    if (req.query.id) seen.set(visitKey(req.query), now);
+    for (const [k, t] of seen) if (now - t > 25000) seen.delete(k);
+    res.json({ count: new Set([...seen.keys()].map((k) => k.split("|")[0])).size });
+  });
+  // Sekme kapanınca tarayıcı buraya haber verir; haber gelmezse 25 sn kuralı işler.
+  app.post("/api/visitors/leave", (req, res) => {
+    seen.delete(visitKey(req.query));
+    res.status(204).end();
+  });
 
   app.use("/api", (req, res) => fail(res, 404, "Bulunamadı"));
   app.use((e, req, res, next) => {
